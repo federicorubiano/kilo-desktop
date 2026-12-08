@@ -5,17 +5,19 @@ import { Counter } from "./contracts.js";
 
 export default definePlugin({
 	register(sdk) {
-		const store = mainHost(sdk).storage.kv({ namespace: "counter", defaults: { count: 0 } });
-		sdk.domainObjects.provide(Counter, (ctx) => ({
-			initialState: { count: store.get("count") },
-			methods: {
-				increment: () => {
-					const count = ctx.state.count + 1;
-					store.set({ count });
-					ctx.setState({ count });
-					return count;
+		sdk.domainObjects.provide(Counter, (ctx) => {
+			const store = mainHost(ctx).storage.kv({ namespace: "counter", defaults: { count: 0 } });
+			return {
+				initialState: { count: store.get("count") },
+				methods: {
+					increment: () => {
+						const count = ctx.state.count + 1;
+						store.set({ count });
+						ctx.setState({ count });
+						return count;
+					},
 				},
-			},
-		}));
+			};
+		});
 	},
 });
