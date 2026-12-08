@@ -112,6 +112,8 @@ export interface ChatHostOptions {
 	/** Folder ids kilo.work-sessions reports it can't find. */
 	readonly unavailableFolderIds?: readonly string[];
 	readonly desktop?: boolean;
+	/** Feature flags to turn on or off, by id. */
+	readonly flags?: Readonly<Record<string, boolean>>;
 	/** Renders the window (the shell's frame and take-overs) under React StrictMode, as the app does in development. */
 	readonly strictMode?: boolean;
 	/**
@@ -214,6 +216,7 @@ export async function renderAgentPane(options: ChatHostOptions = {}) {
 			core: core.activate,
 			...(options.localStorage ? { localAppearance: options.localStorage } : {}),
 			...(options.desktop ? { desktop: true } : {}),
+			...(options.flags ? { flags: options.flags } : {}),
 			...(options.strictMode ? { strictMode: true } : {}),
 			...(options.windows ? { windows: options.windows } : {}),
 			beforeRender: (main) => {

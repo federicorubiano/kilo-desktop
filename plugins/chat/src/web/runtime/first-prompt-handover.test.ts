@@ -198,3 +198,106 @@ describe("createFirstPromptHandover", () => {
 		expect(keepDraft).toHaveBeenCalledWith("wses_a", "Fix it");
 	});
 });
+
+describe("a draft's chat created with others to compare", () => {
+	const COMPARED: CreatedChat = {
+		...CHAT,
+		compared: [
+			{
+				id: "ses_b",
+				workSessionId: "wses_b",
+				model: { providerID: "kilo", modelID: "model-b" },
+			},
+			{
+				id: "ses_c",
+				workSessionId: "wses_c",
+				model: { providerID: "local", modelID: "model-c" },
+			},
+		],
+	};
+	const sentTo = (queue: ReturnType<typeof fakeQueue>) =>
+		queue.enqueue.mock.calls.map(([input]) => {
+			const { chatId, prompt } = input as {
+				chatId: string;
+				prompt: { text: string; model?: unknown; variant?: string };
+			};
+			return { chatId, text: prompt.text, model: prompt.model, variant: prompt.variant };
+		});
+
+	it("sends the message to each compared chat with its own model, the thread sending the draft's", async () => {
+		const queue = fakeQueue();
+		const keepDraft = vi.fn();
+		const handover = createFirstPromptHandover({
+			queue: () => queue.handle,
+			prompt: () => ({
+				getAgent: () => "code",
+				getModel: () => ({ providerID: "kilo", modelID: "model-a" }),
+				getVariant: () => "high",
+			}),
+			keepDraft,
+			onError: vi.fn(),
+		});
+		handover.noteDraft({ text: "Fix it", attachments: [] });
+
+		await handover.createChat(async () => COMPARED);
+		handover.taken();
+
+		await vi.waitFor(() =>
+			expect(sentTo(queue)).toEqual([
+				{
+					chatId: "ses_b",
+					text: "Fix it",
+					model: { aiProviderId: "kilo", modelId: "model-b" },
+					variant: undefined,
+				},
+				{
+					chatId: "ses_c",
+					text: "Fix it",
+					model: { aiProviderId: "local", modelId: "model-c" },
+					variant: undefined,
+				},
+			]),
+		);
+		expect(keepDraft).not.toHaveBeenCalled();
+	});
+
+	it("sends it to the compared chats when the thread took the message before asking for its chat", async () => {
+		const queue = fakeQueue();
+		const { handover } = setup(queue.handle);
+
+		handover.taken();
+		await handover.createChat(async () => COMPARED);
+
+		await vi.waitFor(() =>
+			expect(sentTo(queue).map(({ chatId }) => chatId)).toEqual(["ses_b", "ses_c"]),
+		);
+	});
+
+	it("sends it to every chat from main when the thread went away first", async () => {
+		const queue = fakeQueue();
+		const { handover } = setup(queue.handle);
+
+		handover.detach();
+		await handover.createChat(async () => COMPARED);
+
+		await vi.waitFor(() => expect(queue.enqueue).toHaveBeenCalledTimes(3));
+		expect(
+			sentTo(queue)
+				.map(({ chatId }) => chatId)
+				.toSorted(),
+		).toEqual(["ses_a", "ses_b", "ses_c"]);
+	});
+
+	it("keeps the text as a compared work session's draft when main can't take it", async () => {
+		const queue = fakeQueue(async (input) => {
+			if ((input as { chatId: string }).chatId === "ses_c") throw new Error("queue closed");
+		});
+		const { handover, keepDraft, onError } = setup(queue.handle);
+
+		await handover.createChat(async () => COMPARED);
+		handover.taken();
+
+		await vi.waitFor(() => expect(keepDraft).toHaveBeenCalledExactlyOnceWith("wses_c", "Fix it"));
+		expect(onError).toHaveBeenCalledOnce();
+	});
+});

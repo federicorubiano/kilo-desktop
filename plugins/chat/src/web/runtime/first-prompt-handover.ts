@@ -3,7 +3,7 @@ import type { CompleteAttachment } from "@assistant-ui/react";
 import type { DomainObjectHandle } from "@kilo-desktop/kernel";
 
 import type { PromptQueues } from "../../contracts";
-import type { CreatedChat } from "./chat-backend";
+import type { ComparedChat, CreatedChat } from "./chat-backend";
 import { prepareQueuedPrompt, type QueuePromptOptions } from "./queued-prompt";
 
 /*
@@ -30,6 +30,11 @@ import { prepareQueuedPrompt, type QueuePromptOptions } from "./queued-prompt";
  *   carried named, since a draft carries text alone.
  * - Only for threads whose unmount is final: a runtime a hidden Activity
  *   keeps still sends the message, which would then go twice.
+ * - Chats created with the draft's to compare (`CreatedChat.compared`) have
+ *   no thread: each is queued the same message in main as soon as the chats
+ *   exist, with its own model and that model's default variant, whoever
+ *   sends the draft's own. One that main can't take keeps it as its work
+ *   session's draft.
  */
 
 /** The message the composer is sending: its text as written and its attachments. */
@@ -80,6 +85,36 @@ export function createFirstPromptHandover(
 	let kept: Kept | undefined;
 	let attached = true;
 	let takes = 0;
+	/** The message the thread took before its chat was asked for. */
+	let takenMessage: UnsentMessage | undefined;
+
+	async function queueFor(chatId: string, message: UnsentMessage, prompt: QueuePromptOptions) {
+		const queue = options.queue();
+		if (!queue) throw new Error("The prompt couldn't be queued.");
+		const prepared = await prepareQueuedPrompt(
+			{
+				content: message.text ? [{ type: "text", text: message.text }] : [],
+				attachments: message.attachments,
+			},
+			chatId,
+			prompt,
+		);
+		await queue.methods.enqueue({ chatId, id: crypto.randomUUID(), prompt: prepared });
+	}
+
+	async function promptCompared(chat: ComparedChat, message: UnsentMessage): Promise<void> {
+		try {
+			await queueFor(chat.id, message, {
+				...options.prompt(),
+				getModel: () => chat.model,
+				getVariant: () => undefined,
+			});
+		} catch (error) {
+			options.onError(error);
+			const draft = draftText(message);
+			if (draft) options.keepDraft(chat.workSessionId, draft);
+		}
+	}
 
 	async function handOver(): Promise<void> {
 		const current = kept;
@@ -87,17 +122,7 @@ export function createFirstPromptHandover(
 		if (!current) return;
 		const { chat, message } = current;
 		try {
-			const queue = options.queue();
-			if (!queue) throw new Error("The prompt couldn't be queued.");
-			const prompt = await prepareQueuedPrompt(
-				{
-					content: message.text ? [{ type: "text", text: message.text }] : [],
-					attachments: message.attachments,
-				},
-				chat.id,
-				options.prompt(),
-			);
-			await queue.methods.enqueue({ chatId: chat.id, id: crypto.randomUUID(), prompt });
+			await queueFor(chat.id, message, options.prompt());
 		} catch (error) {
 			options.onError(error);
 			const draft = draftText(message);
@@ -112,7 +137,11 @@ export function createFirstPromptHandover(
 		async createChat(create) {
 			const message = noted;
 			const takesBefore = takes;
+			const sending = message ?? takenMessage;
 			const chat = await create();
+			if (sending) {
+				for (const compared of chat.compared ?? []) void promptCompared(compared, sending);
+			}
 			if (message && takes === takesBefore) {
 				kept = { chat, message };
 				if (!attached) void handOver();
@@ -121,6 +150,7 @@ export function createFirstPromptHandover(
 		},
 		taken() {
 			takes += 1;
+			takenMessage = noted ?? takenMessage;
 			noted = undefined;
 			kept = undefined;
 		},

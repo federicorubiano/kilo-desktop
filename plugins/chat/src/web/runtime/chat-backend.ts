@@ -7,14 +7,23 @@ import { createDeferredKiloClient } from "./deferred-client";
 import { withPrefetchedHistory } from "./history-prefetch";
 import { withLiveParts } from "./live-parts";
 import { withPendingPrompts } from "./pending-prompts";
-import { withPromptOptions, type PromptOptions } from "./prompt-options";
+import { withPromptOptions, type PromptModelRef, type PromptOptions } from "./prompt-options";
 import { withMcpWarmup } from "./with-mcp-warmup";
+
+/** A chat created beside the draft's to compare: it is sent the draft's first message too, with its own model. */
+export interface ComparedChat {
+	readonly id: string;
+	readonly workSessionId: string;
+	readonly model: PromptModelRef;
+}
 
 export interface CreatedChat {
 	readonly id: string;
 	readonly directory: string | null;
 	/** The work session the chat was created in, when the creator knows it. */
 	readonly workSessionId?: string;
+	/** The chats created with it to compare, each in its own work session. */
+	readonly compared?: readonly ComparedChat[];
 }
 
 export interface ChatBackendOptions extends PromptOptions {

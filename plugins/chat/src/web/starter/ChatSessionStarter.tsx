@@ -9,6 +9,7 @@ import {
 	WorkSessions,
 	Workspaces,
 	type StartedWorkSession,
+	type StartedWorkSessionGroup,
 	type WorkSessionStarterProps,
 } from "@kilo-desktop/plugin-work-sessions/contracts";
 import { useLatestRef } from "@kilo-desktop/ui/hooks/use-latest-ref";
@@ -16,12 +17,14 @@ import { cn } from "@kilo-desktop/ui/lib/utils";
 
 import { AGENT_PANE_KIND, chatPaneObject, type ComposerContext } from "../../contracts";
 import { ChatThread, type AgentPaneServices } from "../AgentPane";
+import { CompareModelsScope } from "../compare/CompareModels";
 import { Composer } from "../composer/composer";
 import { ComposerActionSlotView } from "../composer/composer-actions";
 import { focusComposerIn } from "../composer-focus";
-import type { CreatedChat } from "../runtime/chat-backend";
+import type { ComparedChat, CreatedChat } from "../runtime/chat-backend";
 import { ChatConnectionProvider } from "../runtime/chat-connection";
 import { chatSystemPrompt, sessionFolders } from "../runtime/system-prompt";
+import { toModelRef, type KiloModelRef } from "../selection/model-catalog";
 
 import "../thread/composer.css";
 
@@ -88,6 +91,14 @@ function workspaceFolders(
  * prompt queue once the chat exists, or else to the new work session's draft,
  * and the work session isn't opened. Each `focusRequest` (New session)
  * focuses the composer.
+ *
+ * With models picked to compare (`CompareModelsScope`), the first send starts
+ * a group instead: one work session per model, each in its own copy with its
+ * own chat and Agent pane. The thread sends the message to the first, the
+ * composer's model; the others are queued it in main with their own model
+ * (`CreatedChat.compared`). A compared work session whose chat can't be
+ * created is discarded and the rest go on; the group ends with `finish`,
+ * which opens the first.
  */
 export function createChatSessionStarter(services: AgentPaneServices): FC<WorkSessionStarterProps> {
 	return (props) => <ChatSessionStarter {...props} services={services} />;
@@ -97,6 +108,8 @@ function ChatSessionStarter({
 	workspaceId,
 	directory,
 	start,
+	canStartGroup,
+	startGroup,
 	focusRequest,
 	services,
 }: WorkSessionStarterProps & { services: AgentPaneServices }) {
@@ -106,7 +119,10 @@ function ChatSessionStarter({
 	const workspaces = useDomainObjectState(Workspaces, selectWorkspaces);
 	const rootRef = useRef<HTMLDivElement>(null);
 	const latestStart = useLatestRef(start);
-	const started = useRef<StartedWorkSession | null>(null);
+	const latestStartGroup = useLatestRef(startGroup);
+	const started = useRef<StartedWorkSession | StartedWorkSessionGroup | null>(null);
+	const startedWorkSessionId = useRef<string | null>(null);
+	const compared = useRef<readonly KiloModelRef[]>([]);
 
 	useEffect(() => {
 		if (!focusRequest) return;
@@ -116,17 +132,70 @@ function ChatSessionStarter({
 	}, [focusRequest]);
 	const folders = workspaceFolders(workspaces, workspaceId);
 
+	/** The work session's chat, in an Agent pane showing it. */
+	const createChatIn = async (workSessionId: string, model?: KiloModelRef) => {
+		const chat = await workSessions!.methods.createChat({
+			id: workSessionId,
+			...(model ? { model: toModelRef(model) } : {}),
+		});
+		await panes?.methods.open({
+			workSessionId,
+			kind: AGENT_PANE_KIND,
+			object: chatPaneObject(chat.id),
+		});
+		return chat;
+	};
+
+	const createComparedChats = async (models: readonly KiloModelRef[]): Promise<CreatedChat> => {
+		const group = await latestStartGroup.current(models.length + 1);
+		const [first, ...others] = group.workSessions;
+		if (!first) {
+			await group.finish().catch(() => undefined);
+			throw new Error("No session was created.");
+		}
+		try {
+			const chat = await createChatIn(first.workSessionId);
+			const created = await Promise.all(
+				others.map(async (member, index): Promise<ComparedChat | null> => {
+					const model = models[index];
+					if (!model) return null;
+					try {
+						const comparedChat = await createChatIn(member.workSessionId, model);
+						return { id: comparedChat.id, workSessionId: member.workSessionId, model };
+					} catch (error) {
+						console.error("[kilo.chat] A compared session's chat couldn't start", error);
+						await group.discard(member.workSessionId).catch(() => undefined);
+						return null;
+					}
+				}),
+			);
+			started.current = group;
+			startedWorkSessionId.current = first.workSessionId;
+			return {
+				id: chat.id,
+				directory: chat.directory,
+				workSessionId: first.workSessionId,
+				compared: created.filter((entry) => entry !== null),
+			};
+		} catch (error) {
+			await Promise.all(
+				group.workSessions.map((member) =>
+					group.discard(member.workSessionId).catch(() => undefined),
+				),
+			);
+			await group.finish().catch(() => undefined);
+			throw error;
+		}
+	};
+
 	const createChat = async (): Promise<CreatedChat> => {
 		if (!workSessions || !chats) throw new Error("Kilo chats aren't available.");
+		if (compared.current.length > 0) return createComparedChats(compared.current);
 		const workSession = await latestStart.current();
 		try {
-			const chat = await workSessions.methods.createChat({ id: workSession.workSessionId });
-			await panes?.methods.open({
-				workSessionId: workSession.workSessionId,
-				kind: AGENT_PANE_KIND,
-				object: chatPaneObject(chat.id),
-			});
+			const chat = await createChatIn(workSession.workSessionId);
 			started.current = workSession;
+			startedWorkSessionId.current = workSession.workSessionId;
 			return { id: chat.id, directory: chat.directory, workSessionId: workSession.workSessionId };
 		} catch (error) {
 			await workSession.discard().catch(() => undefined);
@@ -134,11 +203,12 @@ function ChatSessionStarter({
 		}
 	};
 
-	/** Opens the work session once its first message is sent, or failed: its chat then shows why. */
+	/** Opens what was started once its first message is sent, or failed: its chat then shows why. */
 	const openStarted = () => {
-		const workSession = started.current;
+		const current = started.current;
 		started.current = null;
-		void workSession?.open();
+		if (!current) return;
+		void ("finish" in current ? current.finish() : current.open());
 	};
 
 	const directoryOf = (id: string) => chats?.getState().chats[id]?.directory ?? null;
@@ -148,7 +218,7 @@ function ChatSessionStarter({
 		const config = await chats?.methods
 			.chatConfig({
 				chatId: id,
-				workSessionId: chat?.workSessionId ?? started.current?.workSessionId ?? null,
+				workSessionId: chat?.workSessionId ?? startedWorkSessionId.current ?? null,
 				workspaceId: chat?.workspaceId ?? workspaceId,
 				directory: chat?.directory ?? directory,
 			})
@@ -187,7 +257,14 @@ function ChatSessionStarter({
 						handOverFirstPrompt
 						focusRoot={() => focusComposerIn(rootRef.current)}
 					>
-						<StarterComposer />
+						<CompareModelsScope
+							available={canStartGroup}
+							onModels={(models) => {
+								compared.current = models;
+							}}
+						>
+							<StarterComposer />
+						</CompareModelsScope>
 					</ChatThread>
 				</ChatConnectionProvider>
 			</QueryClientProvider>

@@ -335,6 +335,16 @@
 					"kind": "view",
 					"title": "Unavailable workspace folders",
 					"priority": 200
+				},
+				{
+					"id": "compare-models",
+					"slot": "draft-footer",
+					"kind": "popover",
+					"title": "Compare models",
+					"priority": 100,
+					"when": {
+						"all": ["kernel/flag:compare-models"]
+					}
 				}
 			],
 			"kilo.chat/client-slash-command": [
@@ -431,6 +441,13 @@
 				{
 					"id": "focus",
 					"title": "Focus"
+				}
+			],
+			"kernel/flag": [
+				{
+					"id": "compare-models",
+					"description": "Offers Compare models on the New Session page: one first message sent to several models, each in its own session and worktree.",
+					"default": false
 				}
 			],
 			"kernel/telemetry-event": [

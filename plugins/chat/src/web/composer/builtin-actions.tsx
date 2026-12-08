@@ -6,6 +6,7 @@ import type {
 	ComposerActionImplementation,
 	ComposerActionStateProps,
 } from "../../contracts";
+import { compareModelsAction } from "../compare/CompareModels";
 import { agentAction } from "../selection/kilo-agent-selector";
 import { approvalAction } from "../selection/kilo-approval-selector";
 import { KiloModelSelectorContent, KiloModelTrigger } from "../selection/kilo-model-selector";
@@ -54,4 +55,5 @@ export const BUILTIN_COMPOSER_ACTIONS: Readonly<Record<string, ComposerActionImp
 	approval: approvalAction,
 	"unavailable-folders": unavailableFoldersFooterAction,
 	"unavailable-folders-draft": unavailableFoldersDraftAction,
+	"compare-models": compareModelsAction,
 };
