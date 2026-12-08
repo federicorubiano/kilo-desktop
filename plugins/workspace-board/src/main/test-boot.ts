@@ -62,7 +62,7 @@ function workSessionsStandIn(initial: readonly WorkSession[]) {
 		manifest: workSessionsManifest,
 		definitions: WORK_SESSIONS_DEFINITIONS,
 		entry: definePlugin({
-			activate(sdk) {
+			register(sdk) {
 				provider = sdk.domainObjects.provide(WorkSessions, () => ({
 					initialState: { workSessions: [...initial] },
 					methods: {

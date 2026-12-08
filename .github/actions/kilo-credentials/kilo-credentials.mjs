@@ -5,20 +5,23 @@ import { fileURLToPath } from "node:url";
 const stsOrigin = "https://sts.kiloapps.io";
 const maxResponseBytes = 1024 * 1024;
 
-const apple = [
-	"OSX_BUILD_CERTIFICATE_BASE64",
-	"OSX_P12_PASSWORD",
-	"OSX_NOTARIZATION_KEY",
-	"OSX_NOTARIZATION_KEY_ID",
-	"OSX_NOTARIZATION_KEY_ISSUER",
-];
+const apple = ["OSX_BUILD_CERTIFICATE_BASE64", "OSX_P12_PASSWORD", "OSX_NOTARIZATION_KEY"];
+// Public App Store Connect identifiers come from repository variables, so the
+// job passes them in. STS bundles may still carry them during the policy
+// transition; they are tolerated but never read from the bundle.
+const publicApple = ["OSX_NOTARIZATION_KEY_ID", "OSX_NOTARIZATION_KEY_ISSUER"];
 const sentry = "DESKTOP_SENTRY_AUTH_TOKEN";
 const release = "pnpm --filter @kilo-desktop/desktop run publish -- --dry-run";
 const signingScript = fileURLToPath(new URL("../setup-macos-codesign/signing.sh", import.meta.url));
 const operations = {
-	"mac-build": { names: apple, command: "pnpm run make", mac: true },
-	"mac-release": { names: [...apple, sentry], command: release, mac: true },
-	release: { names: [sentry], command: release, mac: false },
+	"mac-build": { names: apple, tolerated: publicApple, command: "pnpm run make", mac: true },
+	"mac-release": {
+		names: [...apple, sentry],
+		tolerated: publicApple,
+		command: release,
+		mac: true,
+	},
+	release: { names: [sentry], tolerated: [], command: release, mac: false },
 };
 
 function fail(message) {
@@ -65,9 +68,15 @@ async function main() {
 	const operation = process.env.INPUT_OPERATION ?? "";
 	if (!/^[a-z0-9][a-z0-9-]{0,62}$/.test(workload)) fail("Expected an STS workload name.");
 	if (!Object.hasOwn(operations, operation)) fail("Expected a supported packaging operation.");
-	const { names, command, mac } = operations[operation];
+	const { names, tolerated, command, mac } = operations[operation];
 	if (mac !== (process.platform === "darwin")) {
 		fail("The packaging operation does not match this runner.");
+	}
+	if (mac) {
+		const unset = publicApple.filter((name) => !process.env[name]?.trim());
+		if (unset.length) {
+			fail(`Set the ${unset.join(" and ")} repository variables for macOS packaging.`);
+		}
 	}
 
 	const requestToken = process.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN;
@@ -110,7 +119,7 @@ async function main() {
 	const values = new Map();
 	const missing = [];
 	const reportedMissing = new Set(bundle.missing);
-	const requested = new Set(names);
+	const requested = new Set([...names, ...tolerated]);
 	for (const name of names) {
 		const value = Object.hasOwn(bundle.secrets, name) ? bundle.secrets[name]?.value : undefined;
 		if (

@@ -62,8 +62,8 @@ export const ENVIRONMENTS_FLAG = "environments-feature";
 /** The settings section's id (its path is `/settings/environments`). */
 export const ENVIRONMENTS_SETTINGS_SECTION = "environments";
 
-/** The `kernel/services` key of the conda bridge daemon. */
-export const BRIDGE_SERVICE_KEY = "kilo.environments/bridge";
+/** The `kernel/daemons` key of the conda bridge daemon. */
+export const BRIDGE_DAEMON_KEY = "kilo.environments/bridge";
 
 /**
  * Origin's agent tools (`kilo.core/tool` ids), so Kilo still sees
@@ -98,7 +98,7 @@ export const MUTATING_CONDA_TOOL_IDS = [
 	"conda.channels.remove",
 ] as const;
 
-/** Its `kilo.core/chat-config` contribution: hides the conda tools while conda isn't ready, asks before conda-family `bash` commands. */
+/** Its `kilo.core/chat-config` contribution: hides the conda tools while conda isn't ready, asks before conda-family `bash` commands, and tells the agent not to repeat what the policy card shows. */
 export const CONDA_CHAT_CONFIG = "conda";
 
 /** Its `kilo.local-inference/llama-runtime` contribution: llama.cpp from a `conda-runtime` environment. */
@@ -110,6 +110,22 @@ export const PERMISSION_RENDERERS = {
 	condaCli: "conda-cli",
 	localFileAnswers: "local-file-answers",
 } as const;
+
+/** Its `kilo.chat/tool-renderer` contributions. */
+export const TOOL_RENDERERS = {
+	/** Package-policy and Anaconda sign-in failures as a card in the transcript. */
+	condaPolicy: "conda-policy",
+} as const;
+
+/** The conda tools whose failures may be a package-policy block or an Anaconda sign-in refusal. */
+export const POLICY_CARD_TOOL_IDS = [
+	"conda.envs.create",
+	"conda.envs.clone",
+	"conda.packages.install",
+	"conda.packages.update",
+	"conda.packages.remove",
+	"conda.repodata.find",
+] as const;
 
 /** The telemetry events kilo.environments declares (`kernel/telemetry-event` ids). */
 export const ENVIRONMENTS_TELEMETRY_EVENTS = {

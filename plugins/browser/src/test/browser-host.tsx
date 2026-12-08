@@ -78,7 +78,7 @@ export async function bootBrowserHost(options: BrowserHostOptions = {}) {
 	const telemetrySink = testPlugin("test.telemetry-sink", {
 		manifest: { contributes: { extensions: { "kernel/telemetry-sink": [{ id: "sink" }] } } },
 		entry: {
-			activate: (sdk) => {
+			register: (sdk) => {
 				sdk.extensions.implement(KernelTelemetrySink, "sink", {
 					deliver: ({ name, data }) => void tracked.push({ event: name, data }),
 				});
@@ -86,7 +86,7 @@ export async function bootBrowserHost(options: BrowserHostOptions = {}) {
 		},
 	});
 	const workSessionsWeb: PluginEntry = definePlugin({
-		activate(sdk) {
+		register(sdk) {
 			sdk.domainObjects.provide(WorkSessionsWindow, () => ({
 				initialState: {
 					focus: null,

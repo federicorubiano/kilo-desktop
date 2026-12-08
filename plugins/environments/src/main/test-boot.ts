@@ -176,7 +176,7 @@ function coreStandIn(initial: Record<string, FlagValue>) {
 		manifest: coreManifest,
 		definitions: CORE_DEFINITIONS,
 		entry: definePlugin({
-			activate(sdk) {
+			register(sdk) {
 				sdk.extensions.implement(KernelFlagSource, "launchdarkly", {
 					values: () => values,
 					subscribe: (listener) => {
@@ -204,7 +204,7 @@ function shellStandIn(openSettings: (section: string | undefined) => void): Plug
 		manifest: shellManifest,
 		definitions: SHELL_DEFINITIONS,
 		entry: definePlugin({
-			activate(sdk) {
+			register(sdk) {
 				sdk.domainObjects.provide(Navigation, () => ({
 					initialState: { windows: {} },
 					methods: {
@@ -212,6 +212,8 @@ function shellStandIn(openSettings: (section: string | undefined) => void): Plug
 						openSettings: ({ section }) => openSettings(section),
 						goHome: unused,
 						openDialog: unused,
+						openTakeover: unused,
+						closeTakeover: unused,
 						reportLocation: unused,
 					},
 				}));
@@ -251,7 +253,7 @@ export async function bootEnvironmentsMain(options: BootOptions = {}) {
 	const telemetrySink = testPlugin("test.telemetry-sink", {
 		manifest: { contributes: { extensions: { "kernel/telemetry-sink": [{ id: "sink" }] } } },
 		entry: definePlugin({
-			activate(sdk) {
+			register(sdk) {
 				sdk.extensions.implement(KernelTelemetrySink, "sink", {
 					deliver: ({ name, data }) => void tracked.push({ event: name, data }),
 				});
@@ -260,7 +262,7 @@ export async function bootEnvironmentsMain(options: BootOptions = {}) {
 	});
 	const stub = (registration: PluginRegistration): PluginRegistration => ({
 		...registration,
-		entry: definePlugin({ activate() {} }),
+		entry: definePlugin({ register() {} }),
 	});
 	const shell: PluginRegistration = { manifest: shellManifest, definitions: SHELL_DEFINITIONS };
 	const chat: PluginRegistration = { manifest: chatManifest, definitions: CHAT_DEFINITIONS };
@@ -308,7 +310,7 @@ export async function bootEnvironmentsMain(options: BootOptions = {}) {
 			{
 				manifest,
 				definitions: ENVIRONMENTS_DEFINITIONS,
-				entry: definePlugin({ activate() {} }),
+				entry: definePlugin({ register() {} }),
 			},
 		],
 		// Without kilo.core there is no flag source; the host's overrides set the flag instead.

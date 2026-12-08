@@ -2,13 +2,13 @@ import {
 	KERNEL_CONTEXT_KEYS,
 	KERNEL_DEFINITIONS,
 	KernelApp,
+	KernelDaemons,
 	KernelDomainObjects,
 	KernelExtensions,
 	KernelFlags,
 	KernelKeybindings,
 	KernelPlugins,
 	KernelQuit,
-	KernelServices,
 	KernelSystem,
 	KernelWindowClose,
 	KernelWindows,
@@ -25,10 +25,13 @@ import { KernelError } from "../errors";
 import { KERNEL_OWNER, ownerOf, type QualifiedId } from "../ids";
 import { createKernel, type Kernel, type KernelOptions } from "../kernel";
 import type { KeyboardPlatform } from "../keybindings";
+import { DaemonSupervisor } from "./daemon-supervisor";
 import { provideFlags } from "./flags";
 import { provideIdentity } from "./identity";
-import { ServiceSupervisor } from "./service-supervisor";
+import { DEFAULT_PLUGIN_STOP_TIMEOUT_MS, PluginLifecycle } from "./plugin-lifecycle";
 import { provideTelemetry } from "./telemetry";
+
+export { DEFAULT_PLUGIN_STOP_TIMEOUT_MS } from "./plugin-lifecycle";
 
 export interface WindowOpenRequest {
 	readonly view: QualifiedId;
@@ -114,25 +117,28 @@ interface SystemState {
 }
 
 export interface MainKernel extends Kernel {
-	readonly services: ServiceSupervisor;
+	readonly daemons: DaemonSupervisor;
 	readonly commands: CommandService;
 	/**
 	 * Activates plugins (phase stays `starting` until the window shows) and
-	 * resolves. Services wait for `environmentReady`: the host's process
-	 * environment is final (the login shell's), as services spawn processes
-	 * that inherit it. Activation services start as soon as it settles.
+	 * resolves. Daemons wait for `environmentReady`: the host's process
+	 * environment is final (the login shell's), as daemons spawn processes
+	 * that inherit it. Activation daemons start as soon as it settles.
 	 */
 	start(options?: { readonly environmentReady?: Promise<unknown> }): Promise<void>;
 	/**
 	 * The main window is visible: `started`, then (once the environment is
-	 * ready) window-shown services, then `ready`.
+	 * ready) window-shown daemons, then `ready`.
 	 */
 	windowShown(): Promise<void>;
 	/** Runs `kernel/quit`; resolves true when the app should quit. */
 	requestQuit(): Promise<boolean>;
 	/** Runs `kernel/window-close`; resolves true when the window should close. */
 	requestWindowClose(windowId: string): Promise<boolean>;
-	/** `stopping`: services stop, plugins deactivate (reverse order), then `stopped`. */
+	/**
+	 * `stopping`: daemons stop, plugins `stop()` in reverse dependency order,
+	 * plugins deactivate (reverse order), then `stopped`.
+	 */
 	stop(): Promise<void>;
 	/** An app URL was opened: kept as the launch URL before the window shows, announced after. */
 	openUrl(url: string): void;
@@ -154,11 +160,11 @@ export const DEFAULT_STOP_CAP_MS = 10_000;
 
 /**
  * The main-process kernel. Owns the application lifecycle and the kernel's
- * hook domain objects (`kernel/app`, `plugins`, `services`, `domain-objects`,
+ * hook domain objects (`kernel/app`, `plugins`, `daemons`, `domain-objects`,
  * `extensions`, `windows`, `system`, `keybindings`) and its product
  * vocabulary (`identity`, `flags`, `telemetry`, filled from above through
  * their extension points), runs the quit and
- * window-close decisions, and supervises services. Host primitives (dialogs,
+ * window-close decisions, and supervises daemons. Host primitives (dialogs,
  * clipboard…) are provided by the host through `kernelSdk`. The plugins the
  * user turned off are read from the host once, here, so turning one on or off
  * applies from the next launch; renderers follow main's `disabled` states.
@@ -166,12 +172,16 @@ export const DEFAULT_STOP_CAP_MS = 10_000;
 export function createMainKernel(options: MainKernelOptions): MainKernel {
 	const { host } = options;
 	const disabledAtLaunch = new Set(host.plugins?.loadDisabled() ?? []);
+	let stopping = false;
 	const core = createKernel({
 		...options,
 		registrations: host.safeMode ? [] : options.registrations,
 		isDisabled: (pluginId) => disabledAtLaunch.has(pluginId),
-		// A plugin switched off by its `when` stops its services first, as at quit.
-		beforeDeactivate: (pluginId) => services.stopPlugin(pluginId),
+		// A plugin switched off by its `when` stops its daemons and runs `stop()` first, as at quit.
+		beforeDeactivate: async (pluginId) => {
+			await daemons.stopPlugin(pluginId);
+			await pluginLifecycle.stopPlugin(pluginId);
+		},
 		process: "main",
 		kernelDefinitions: KERNEL_DEFINITIONS,
 		kernelContextKeys: KERNEL_CONTEXT_KEYS,
@@ -216,22 +226,27 @@ export function createMainKernel(options: MainKernelOptions): MainKernel {
 	const system = provideSystem(core, host);
 	provideKeybindings(core, host);
 	provideIdentity(core);
-	provideFlags(core, host.flagOverrides);
+	const flags = provideFlags(core, host.flagOverrides);
 	provideTelemetry(core);
 
-	const servicesProvider = kernelSdk.domainObjects.provide(KernelServices, () => ({
-		initialState: { services: {} },
+	const daemonsProvider = kernelSdk.domainObjects.provide(KernelDaemons, () => ({
+		initialState: { daemons: {} },
 		methods: {
-			ensureStarted: ({ key }) => services.ensureStarted(key),
-			restart: ({ key }) => services.restart(key),
+			ensureStarted: ({ key }) => daemons.ensureStarted(key),
+			restart: ({ key }) => daemons.restart(key),
 		},
 	}));
-	const services = new ServiceSupervisor({
+	const daemons = new DaemonSupervisor({
 		extensions: core.extensions,
-		provider: servicesProvider,
+		provider: daemonsProvider,
 		pluginOrder: (pluginId) =>
 			core.discovery.plugins.findIndex((plugin) => plugin.manifest.id === pluginId),
 		logger: kernelSdk.logger,
+	});
+	const pluginLifecycle = new PluginLifecycle({
+		core,
+		logger: kernelSdk.logger,
+		stopTimeoutMs: DEFAULT_PLUGIN_STOP_TIMEOUT_MS,
 	});
 	const commands = new CommandService({
 		process: "main",
@@ -246,29 +261,38 @@ export function createMainKernel(options: MainKernelOptions): MainKernel {
 	let promptedToQuit = false;
 	/** Settles once the host's process environment is final (see `start`). */
 	let environmentReady: Promise<void> = Promise.resolve();
+	let stopPromise: Promise<void> | undefined;
 	const stopCapMs = DEFAULT_STOP_CAP_MS;
+
+	const onEnvironmentReady = () => {
+		if (stopping) return;
+		flags.start();
+		daemons.markActivated();
+		pluginLifecycle.markReady();
+	};
 
 	return {
 		...core,
-		services,
+		daemons,
 		commands,
 		async start(startOptions) {
 			await core.activate();
+			if (stopping) return;
 			plugins.onActivated();
 			if (!startOptions?.environmentReady) {
-				services.markActivated();
+				onEnvironmentReady();
 				return;
 			}
 			environmentReady = startOptions.environmentReady.then(
 				() => undefined,
 				() => undefined,
 			);
-			void environmentReady.then(() => services.markActivated());
+			void environmentReady.then(onEnvironmentReady);
 		},
 		async windowShown() {
 			setPhase("started");
 			await environmentReady;
-			await services.markWindowShown();
+			await daemons.markWindowShown();
 			setPhase("ready");
 		},
 		async requestQuit() {
@@ -285,23 +309,38 @@ export function createMainKernel(options: MainKernelOptions): MainKernel {
 			const reasons = decision.outcome === "ask" ? decision.reasons : [decision.reason];
 			return host.confirm("window-close", reasons);
 		},
-		async stop() {
+		stop() {
+			if (stopPromise) return stopPromise;
+			stopping = true;
+			pluginLifecycle.markStopping();
+			const prepared = core.prepareDeactivate();
 			setPhase("stopping");
-			let timer: ReturnType<typeof setTimeout> | undefined;
-			await Promise.race([
-				(async () => {
-					await services.stopAll();
-					await core.deactivate();
-				})().catch((error: unknown) => logger?.error("Shutdown failed", error)),
-				new Promise<void>((resolve) => {
-					timer = setTimeout(() => {
-						logger?.warn(`Shutdown exceeded ${stopCapMs} ms; quitting anyway.`);
-						resolve();
-					}, stopCapMs);
-				}),
-			]);
-			if (timer !== undefined) clearTimeout(timer);
-			setPhase("stopped");
+			stopPromise = (async () => {
+				let timer: ReturnType<typeof setTimeout> | undefined;
+				let timedOut = false;
+				await Promise.race([
+					(async () => {
+						await prepared;
+						if (timedOut) return;
+						await daemons.stopAll();
+						if (timedOut) return;
+						await pluginLifecycle.stopAll();
+						if (timedOut) return;
+						await core.deactivate();
+					})().catch((error: unknown) => logger?.error("Shutdown failed", error)),
+					new Promise<void>((resolve) => {
+						timer = setTimeout(() => {
+							timedOut = true;
+							pluginLifecycle.markStopTimedOut();
+							logger?.warn(`Shutdown exceeded ${stopCapMs} ms; quitting anyway.`);
+							resolve();
+						}, stopCapMs);
+					}),
+				]);
+				if (timer !== undefined) clearTimeout(timer);
+				setPhase("stopped");
+			})();
+			return stopPromise;
 		},
 		openUrl(url) {
 			if (app.state.phase === "starting") launchUrl = url;

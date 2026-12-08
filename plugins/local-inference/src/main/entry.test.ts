@@ -3,13 +3,13 @@ import path from "node:path";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { KernelServices } from "@kilo-desktop/kernel";
+import { KernelDaemons } from "@kilo-desktop/kernel";
 
 import {
 	LOCAL_AI_PROVIDER_ID,
 	LOCAL_MODEL_SERVER_SETTINGS_SECTION,
 	OPEN_SETTINGS_TOOL,
-	ROUTER_SERVICE_KEY,
+	ROUTER_DAEMON_KEY,
 } from "../contracts";
 import { catalogModel, catalogStandIn } from "./test-catalog";
 import {
@@ -58,7 +58,7 @@ describe("kilo.local-inference in main", () => {
 		expect(host.models.getState().models.map((model) => model.name)).toEqual(["tiny"]);
 	});
 
-	it("starts the router through its kernel service and loads a model on prepare", async () => {
+	it("starts the router through its kernel daemon and loads a model on prepare", async () => {
 		const modelsDir = await temporaryDirectory();
 		const host = await boot();
 		const model = await host.models.methods.addModel({ path: await gguf(modelsDir, "a.gguf") });
@@ -74,8 +74,8 @@ describe("kilo.local-inference in main", () => {
 				}),
 			WAIT,
 		);
-		const services = host.main.kernelSdk.domainObjects.get(KernelServices)!;
-		expect(services.getState().services[ROUTER_SERVICE_KEY]?.status).toBe("ready");
+		const daemons = host.main.kernelSdk.domainObjects.get(KernelDaemons)!;
+		expect(daemons.getState().daemons[ROUTER_DAEMON_KEY]?.status).toBe("ready");
 	});
 
 	it("reports a model that cannot be prepared", async () => {
@@ -91,17 +91,17 @@ describe("kilo.local-inference in main", () => {
 		});
 	});
 
-	it("stops the router and the proxy when its service restarts, then serves again", async () => {
+	it("stops the router and the proxy when its daemon restarts, then serves again", async () => {
 		const host = await boot();
 		const model = await host.models.methods.addModel({
 			path: await gguf(await temporaryDirectory(), "c.gguf"),
 		});
 		await host.server.methods.prepare({ modelId: model.id });
-		const services = host.main.kernelSdk.domainObjects.get(KernelServices)!;
+		const daemons = host.main.kernelSdk.domainObjects.get(KernelDaemons)!;
 
 		host.router.ensureRunning.mockClear();
 
-		await services.methods.restart({ key: ROUTER_SERVICE_KEY });
+		await daemons.methods.restart({ key: ROUTER_DAEMON_KEY });
 
 		expect(host.proxy.close).toHaveBeenCalled();
 		expect(host.router.ensureRunning).toHaveBeenCalledWith([]);
@@ -171,10 +171,66 @@ describe("kilo.local-inference in main", () => {
 		await expect(host.server.methods.retry(undefined)).resolves.toEqual({ ok: true });
 	});
 
-	it("imports Anaconda Desktop models once the window shows", async () => {
+	it("only registers the llama-router as a kernel/daemon (not import)", async () => {
 		const host = await boot();
+
+		const keys = Object.keys(
+			host.main.kernelSdk.domainObjects.get(KernelDaemons)!.getState().daemons,
+		).filter((key) => key.startsWith("kilo.local-inference/"));
+		expect(keys).toEqual([ROUTER_DAEMON_KEY]);
+	});
+
+	it("imports Anaconda Desktop models in plugin start() without waiting for windowShown", async () => {
+		const host = await boot({ windowShown: false });
 		await vi.waitFor(() => expect(host.importModels).toHaveBeenCalledOnce(), WAIT);
 		expect(host.storage.saved.get("models")).toMatchObject({ anacondaDesktopModelsImported: true });
+	});
+
+	it("tears down usage and service in stop(), even while import is still in flight", async () => {
+		let finishImport!: () => void;
+		let addModel!: (input: { path: string; name?: string }) => Promise<unknown>;
+		const importStarted = vi.fn(
+			(add: (input: { path: string; name?: string }) => Promise<unknown>) => {
+				addModel = add;
+				return new Promise<void>((resolve) => {
+					finishImport = resolve;
+				});
+			},
+		);
+		const disposeUsage = vi.fn();
+		const host = await boot({
+			windowShown: false,
+			importAnacondaDesktopModels: importStarted,
+			usage: () => ({
+				read: async () => ({
+					system: {
+						cpuPercent: 1,
+						cpuSpeedGHz: null,
+						gpuMemoryUsedBytes: null,
+						gpuMemoryTotalBytes: null,
+						memoryUsedBytes: 1,
+						memoryTotalBytes: 2,
+					},
+				}),
+				dispose: disposeUsage,
+			}),
+		});
+		await vi.waitFor(() => expect(importStarted).toHaveBeenCalledOnce(), WAIT);
+
+		await host.main.stop();
+
+		expect(disposeUsage).toHaveBeenCalledOnce();
+		expect(host.proxy.close).toHaveBeenCalled();
+
+		await addModel({ path: "/tmp/should-not-be-added.gguf", name: "Stale" });
+		finishImport();
+		await host.main.flush();
+		expect(host.storage.saved.get("models")).not.toMatchObject({
+			anacondaDesktopModelsImported: true,
+		});
+		expect(
+			(host.storage.saved.get("models") as { models?: unknown[] } | undefined)?.models ?? [],
+		).toEqual([]);
 	});
 
 	it("opens its settings section when the agent calls its tool", async () => {

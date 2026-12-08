@@ -3,7 +3,7 @@ name: design-feature
 description: >-
   Design a Kilo Desktop feature in plugin building blocks — plugins, domain
   objects, object types, extension points, contributions, commands, context
-  keys, services, flags — before writing code. Use at the start of any new
+  keys, daemons, flags — before writing code. Use at the start of any new
   feature, change to a user-facing surface, or cross-plugin behaviour, when
   deciding where code should live, or when the user asks "how should we build
   X", "which plugin owns this", or "do we need a new extension point".
@@ -50,8 +50,9 @@ search it before inventing anything.
 6. **Conditions → context keys.** Visibility and enablement are `when` clauses
    over keys owned by the concept's plugin. Unfinished work goes behind a
    `kernel/flag`.
-7. **Slow work → services.** Child processes and slow startup work are a
-   `kernel/service` (prefer `startOn: "first-use"`).
+7. **Supervised child processes → daemons.** Long-running child processes are a
+   `kernel/daemon` (prefer `startOn: "first-use"`). In-process async startup
+   work and teardown belong in plugin `start()` / `stop()`.
 8. **New extension point? Only for others.** Add one only if something outside
    the owner will contribute (another bundled plugin, or third parties by
    design). Product-named, singular, right kind (additive / exclusive /
@@ -73,7 +74,7 @@ search it before inventing anything.
 - New extension points: <id> (kind, who contributes, why it can't be plain code)
 - Commands / tools: …
 - Context keys / flags: …
-- Services: …
+- Daemons: …
 - Telemetry events: …
 - Without it / without its requirements: …
 - Extensibility map rows added: …

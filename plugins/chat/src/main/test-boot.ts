@@ -88,7 +88,7 @@ export class FakeCore {
 	readonly registration: PluginRegistration = {
 		manifest: coreManifest,
 		definitions: CORE_DEFINITIONS,
-		entry: definePlugin({ activate: (sdk) => this.#activate(sdk) }),
+		entry: definePlugin({ register: (sdk) => this.#activate(sdk) }),
 	};
 
 	/** Runs only while `test.gate/coreOn` holds, so a test can take kilo.core away. */
@@ -219,7 +219,7 @@ export function signInToolPlugin(): PluginRegistration {
 			},
 		},
 		entry: definePlugin({
-			activate(sdk) {
+			register(sdk) {
 				const tool = { description: "A terminal tool", input: {} as never, run: () => ({}) };
 				sdk.extensions.implement(Tool, "open_terminal", tool);
 				sdk.extensions.implement(Tool, "list_terminals", tool);
@@ -247,7 +247,7 @@ function coreGate() {
 	const registration = testPlugin(GATE_PLUGIN_ID, {
 		manifest: { contextKeys: [{ id: "coreOn", scope: "global" }] },
 		entry: definePlugin({
-			activate(sdk) {
+			register(sdk) {
 				set = (on) => sdk.context.set("coreOn", on);
 				set(true);
 			},

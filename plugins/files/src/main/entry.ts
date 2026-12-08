@@ -81,7 +81,7 @@ function nameOpenedFilePanes(
  */
 export function createFilesMainEntry(options: FilesMainOptions = {}): PluginEntry {
 	return definePlugin({
-		activate(sdk) {
+		register(sdk) {
 			const editorLauncher = options.editorLauncher ?? new ExternalEditorService();
 			let service!: FilesService;
 

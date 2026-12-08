@@ -73,11 +73,10 @@
 					"pane": "kilo.notebook/notebook"
 				}
 			],
-			"kernel/service": [
+			"kernel/daemon": [
 				{
 					"id": "runtimed",
 					"title": "Notebook runtime",
-					"kind": "daemon",
 					"startOn": "first-use",
 					"restart": {
 						"policy": "never"

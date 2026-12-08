@@ -85,13 +85,13 @@ describe("layoutDomainMap", () => {
 	});
 
 	it("runs domain-to-domain lines straight between domain spheres, and contribution lines to their contribution node", () => {
-		const direct = layout.links.get("use:main:domain-object:kilo.b/consumer<kilo.a/one")!;
+		const direct = layout.links.get("use:state:main:domain-object:kilo.b/consumer<kilo.a/one")!;
 		expect(distance(direct[0], layout.domains.get("kilo.a/one")!)).toBe(0);
 		expect(distance(direct[2], layout.domains.get("kilo.b/consumer")!)).toBe(0);
 		expect(direct[1][1]).toBeGreaterThan(Math.max(direct[0][1], direct[2][1]));
 
 		const viaMirror = layout.links.get(
-			"use:window:contribution:window:contrib:kilo.a/point:kilo.w/panel<kilo.a/one",
+			"use:state:window:contribution:window:contrib:kilo.a/point:kilo.w/panel<kilo.a/one",
 		)!;
 		expect(distance(viaMirror[0], layout.domains.get("mirror:kilo.a/one")!)).toBe(0);
 		expect(
@@ -100,6 +100,43 @@ describe("layoutDomainMap", () => {
 
 		const feed = layout.links.get("feed:window:kilo.w>window:point:kilo.a/point")!;
 		expect(distance(feed[2], layout.points.get("window:point:kilo.a/point")!)).toBe(0);
+	});
+
+	it("separates event and state arcs when the same pair subscribes to both", () => {
+		const dual = buildDomainMap({
+			plugins: [
+				{ id: "kilo.a", name: "a", main: true, web: false, requires: [] },
+				{ id: "kilo.b", name: "b", main: true, web: false, requires: ["kilo.a/one"] },
+			],
+			domains: [
+				{ id: "kilo.a/one", owner: "kilo.a", home: "main", events: ["tick"] },
+				{ id: "kilo.b/consumer", owner: "kilo.b", home: "main", events: [] },
+			],
+			points: [],
+			contributions: [],
+			subscriptions: [
+				{
+					process: "main",
+					domainId: "kilo.a/one",
+					subscriber: { kind: "domain-object", id: "kilo.b/consumer", pluginId: "kilo.b" },
+					state: true,
+					events: ["tick"],
+				},
+			],
+			isProvided: () => true,
+			includeUnprovided: false,
+			includePoints: false,
+		});
+		const dualLayout = layoutDomainMap(dual);
+		const eventArc = dualLayout.links.get(
+			"use:event:main:domain-object:kilo.b/consumer<kilo.a/one",
+		)!;
+		const stateArc = dualLayout.links.get(
+			"use:state:main:domain-object:kilo.b/consumer<kilo.a/one",
+		)!;
+
+		expect(eventArc[1][1]).toBeGreaterThan(stateArc[1][1]);
+		expect(stateArc[1][1]).toBeGreaterThan(Math.max(stateArc[0][1], stateArc[2][1]));
 	});
 
 	it("lays out an empty map", () => {

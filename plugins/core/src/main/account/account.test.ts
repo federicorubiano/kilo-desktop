@@ -183,7 +183,7 @@ async function boot(
 				manifest,
 				definitions: CORE_DEFINITIONS,
 				entry: definePlugin({
-					activate(sdk) {
+					register(sdk) {
 						const provideServer = () => {
 							server = sdk.domainObjects.provide(KiloServer, () => ({
 								initialState: options.server ?? { status: "ready", version: "7.8.27" },
@@ -231,7 +231,7 @@ async function boot(
 					contributes: { extensions: { "kernel/telemetry-sink": [{ id: "recorder" }] } },
 				},
 				entry: {
-					activate: (sdk) =>
+					register: (sdk) =>
 						void sdk.extensions.implement(KernelTelemetrySink, "recorder", {
 							deliver: (envelope) => void tracked.push(envelope),
 						}),

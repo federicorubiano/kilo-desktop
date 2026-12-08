@@ -79,8 +79,10 @@ interface Persisted extends Record<string, unknown> {
  * list and read the calling chat's work session's terminals.
  */
 export function createTerminalMainEntry(options: TerminalMainOptions): PluginEntry {
+	let teardown: (() => Promise<void>) | undefined;
 	return definePlugin({
-		activate(sdk) {
+		register(sdk) {
+			teardown = undefined;
 			const host = mainHost(sdk);
 			const ready = importOrigin(sdk, host, options.originStorageDir);
 			const known = new KnownTerminalPanes();
@@ -142,7 +144,16 @@ export function createTerminalMainEntry(options: TerminalMainOptions): PluginEnt
 							.catch(() => undefined);
 					},
 				});
-				ctx.onDispose(() => manager.dispose());
+				let disposed = false;
+				const disposeAll = async () => {
+					if (disposed) return;
+					disposed = true;
+					await manager.dispose();
+				};
+				teardown = disposeAll;
+				ctx.onDispose(() => {
+					if (!disposed) void disposeAll();
+				});
 
 				return {
 					initialState: {},
@@ -224,6 +235,11 @@ export function createTerminalMainEntry(options: TerminalMainOptions): PluginEnt
 					}),
 				);
 			}
+		},
+		async stop() {
+			const dispose = teardown;
+			teardown = undefined;
+			await dispose?.();
 		},
 	});
 }

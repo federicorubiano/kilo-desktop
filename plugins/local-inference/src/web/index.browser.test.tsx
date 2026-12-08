@@ -122,7 +122,7 @@ describe("kilo.local-inference's renderer entry without other plugins", () => {
 				{
 					manifest,
 					definitions: LOCAL_INFERENCE_DEFINITIONS,
-					entry: definePlugin({ activate: () => {} }),
+					entry: definePlugin({ register: () => {} }),
 				},
 			],
 			renderer: [

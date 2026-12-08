@@ -64,7 +64,7 @@ async function bootProbe(ui = <Probe />) {
 				manifest: hostManifest,
 				definitions,
 				entry: {
-					activate: (sdk: PluginSdk) => {
+					register: (sdk: PluginSdk) => {
 						provider = sdk.domainObjects.provide(Counter, () => ({
 							initialState: { count: 1 },
 							methods: {},
@@ -77,7 +77,7 @@ async function bootProbe(ui = <Probe />) {
 			testPlugin("acme.host", {
 				manifest: hostManifest,
 				definitions,
-				entry: { activate: () => {} },
+				entry: { register: () => {} },
 			}),
 		],
 	});
@@ -310,7 +310,7 @@ describe("RenderContribution actor attribution", () => {
 					manifest: panelHostManifest,
 					definitions: panelDefs,
 					entry: {
-						activate: (sdk) => {
+						register: (sdk) => {
 							sdk.domainObjects.provide(Counter, () => ({
 								initialState: { count: 7 },
 								methods: {},
@@ -318,18 +318,18 @@ describe("RenderContribution actor attribution", () => {
 						},
 					},
 				}),
-				testPlugin("acme.guest", { manifest: guestManifest, entry: { activate: () => {} } }),
+				testPlugin("acme.guest", { manifest: guestManifest, entry: { register: () => {} } }),
 			],
 			renderer: [
 				testPlugin("acme.host", {
 					manifest: panelHostManifest,
 					definitions: panelDefs,
-					entry: { activate: () => {} },
+					entry: { register: () => {} },
 				}),
 				testPlugin("acme.guest", {
 					manifest: guestManifest,
 					entry: {
-						activate: (sdk) => {
+						register: (sdk) => {
 							sdk.extensions.implement(PanelPoint, "counter-panel", CounterPanel);
 						},
 					},

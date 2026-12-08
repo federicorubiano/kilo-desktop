@@ -38,19 +38,19 @@ export class DiagnosticsPage {
 		);
 	}
 
-	async openServices(): Promise<void> {
-		await click(getLocatorByTestId("diagnostics-tab-services"));
+	async openDaemons(): Promise<void> {
+		await click(getLocatorByTestId("diagnostics-tab-daemons"));
 		await expectElementToBeVisible(
-			getLocatorByTestId("diagnostics-services"),
-			"The Services tab should list the app's services",
+			getLocatorByTestId("diagnostics-daemons"),
+			"The Daemons tab should list the app's daemons",
 		);
 	}
 
-	/** Requires the Services tab (`openServices`). `serviceKey` is `<plugin id>/<service id>`. */
-	async verifyServiceListed(serviceKey: string): Promise<void> {
+	/** Requires the Daemons tab (`openDaemons`). `daemonKey` is `<plugin id>/<daemon id>`. */
+	async verifyDaemonListed(daemonKey: string): Promise<void> {
 		await expectElementToBeVisible(
-			getLocatorByTestId(`diagnostics-service-${serviceKey}`),
-			`The Services tab should list ${serviceKey}`,
+			getLocatorByTestId(`diagnostics-daemon-${daemonKey}`),
+			`The Daemons tab should list ${daemonKey}`,
 		);
 	}
 

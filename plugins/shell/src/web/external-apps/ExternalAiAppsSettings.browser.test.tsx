@@ -60,7 +60,7 @@ function fakeCore(initial: ExternalAppsState) {
 		}),
 	};
 	const main = definePlugin({
-		activate(sdk) {
+		register(sdk) {
 			provider = sdk.domainObjects.provide(ExternalApps, () => ({
 				initialState: initial,
 				methods: handlers,
@@ -85,7 +85,7 @@ async function renderSettings(initial: ExternalAppsState = initialState()) {
 			{
 				manifest: shellManifest,
 				definitions: SHELL_DEFINITIONS,
-				web: definePlugin({ activate: activateExternalApps }),
+				web: definePlugin({ register: activateExternalApps }),
 			},
 		],
 		{ host: { desktop: true, flagOverrides: { [EXTERNAL_AI_APPS_FLAG]: true } } },

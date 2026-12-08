@@ -4,12 +4,12 @@
  *
  * Ownership and lifecycle:
  * - The host service (relays, nteract's Electron host protocol, the daemon
- *   manager) belongs to the `runtimed` kernel service (`first-use`, its own
+ *   manager) belongs to the `runtimed` kernel daemon (`first-use`, its own
  *   restart policy): every method and frame connection that needs the runtime
- *   asks `kernel/services` to start it, and stopping the service (quit, or a
+ *   asks `kernel/daemons` to start it, and stopping the daemon (quit, or a
  *   restart from Diagnostics) disposes the host service, closing its
  *   notebooks; the next use creates a new one. Once the app is ready the
- *   service is started anyway, as origin started the daemon at boot, unless
+ *   daemon is started anyway, as origin started the daemon at boot, unless
  *   `KILO_NOTEBOOK_DEFER_RUNTIMED=1` (packaged e2e) defers it to first use.
  * - Every Notebook pane gets its notebook here (`NotebookPanes`): a new id,
  *   or the file it was opened for, opened when the pane is opened; a pane's
@@ -38,12 +38,12 @@ import type { ElectronMainPort } from "@runtimed/node/electron";
 import {
 	definePlugin,
 	KernelApp,
+	KernelDaemon,
+	KernelDaemons,
 	KernelDataCollection,
 	KernelDialogs,
 	KernelError,
 	KernelFlags,
-	KernelService,
-	KernelServices,
 	KernelOs,
 	KernelWindows,
 	mainHost,
@@ -66,7 +66,7 @@ import {
 	NOTEBOOK_TELEMETRY_FLAG,
 	notebookConnectionArgsSchema,
 	Notebooks,
-	RUNTIMED_SERVICE_KEY,
+	RUNTIMED_DAEMON_KEY,
 	type NotebookOpenFileResult,
 	type NotebookSaveResult,
 	type NotebookStatus,
@@ -237,8 +237,10 @@ const copyFilter = (filter: { readonly name: string; readonly extensions: readon
 });
 
 export function createNotebookMainEntry(options: NotebookMainOptions): PluginEntry {
+	let teardown: (() => Promise<void>) | undefined;
 	return definePlugin({
-		activate(sdk) {
+		register(sdk) {
+			teardown = undefined;
 			const host = mainHost(sdk);
 			const settings = new NotebookSettingsStore(host.storage);
 			const notebookState = new NotebookStateStore(host.storage);
@@ -307,13 +309,6 @@ export function createNotebookMainEntry(options: NotebookMainOptions): PluginEnt
 				isEnabled: () => settings.get().trustNewNotebooks,
 				logger: sdk.logger,
 			});
-			notebooksCtx!.onDispose(async () => {
-				try {
-					await telemetry.dispose();
-				} finally {
-					await trust.dispose();
-				}
-			});
 			let allowed = false;
 			void telemetry.setAllowed(allowed).catch(reportTelemetryError);
 			const followConsent = (next: boolean) => {
@@ -367,9 +362,14 @@ export function createNotebookMainEntry(options: NotebookMainOptions): PluginEnt
 				},
 			} as NotebookHostPlatform["events"]);
 
+			let stopped = false;
+			let disposed = false;
 			let hostService: NotebookHostServiceLike | undefined;
-			const acquire = () =>
-				(hostService ??= options.createHostService({
+			const acquire = () => {
+				if (stopped) {
+					throw new KernelError("UNAVAILABLE", "Notebook runtime has shut down.");
+				}
+				return (hostService ??= options.createHostService({
 					platform,
 					...(explicitSocket ? { socketPath: explicitSocket } : {}),
 					runtimeChannel,
@@ -385,14 +385,32 @@ export function createNotebookMainEntry(options: NotebookMainOptions): PluginEnt
 						void telemetry.setNotebookActive(notebookId, false).catch(reportTelemetryError);
 					},
 				}));
+			};
 			const release = async () => {
 				const current = hostService;
 				hostService = undefined;
 				await current?.dispose();
 			};
-			sdk.onDispose(release);
+			const disposeAll = async () => {
+				if (disposed) return;
+				disposed = true;
+				stopped = true;
+				try {
+					await telemetry.dispose();
+				} finally {
+					try {
+						await trust.dispose();
+					} finally {
+						await release();
+					}
+				}
+			};
+			teardown = disposeAll;
+			sdk.onDispose(() => {
+				if (!disposed) void disposeAll();
+			});
 
-			sdk.extensions.implement(KernelService, "runtimed", {
+			sdk.extensions.implement(KernelDaemon, "runtimed", {
 				start: async () => {
 					const state = await acquire().start();
 					if (state.status === "failed") throw new KernelError("UNAVAILABLE", state.reason);
@@ -402,8 +420,8 @@ export function createNotebookMainEntry(options: NotebookMainOptions): PluginEnt
 			const ensureRuntime = async () => {
 				// A failed start shows in Diagnostics; the caller still gets the runtime's own answer.
 				await sdk.domainObjects
-					.get(KernelServices)
-					?.methods.ensureStarted({ key: RUNTIMED_SERVICE_KEY })
+					.get(KernelDaemons)
+					?.methods.ensureStarted({ key: RUNTIMED_DAEMON_KEY })
 					.catch(() => undefined);
 				return acquire();
 			};
@@ -503,6 +521,11 @@ export function createNotebookMainEntry(options: NotebookMainOptions): PluginEnt
 					notebooksCtx!.onDispose(stop);
 				}
 			}
+		},
+		async stop() {
+			const dispose = teardown;
+			teardown = undefined;
+			await dispose?.();
 		},
 	});
 }

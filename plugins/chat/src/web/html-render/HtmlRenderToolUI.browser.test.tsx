@@ -27,7 +27,7 @@ type WriteNewFile = (path: string, content: string) => Promise<boolean>;
 /** kilo.chat's `html-pages` in main, writing through `writeNewFile` (false: the name is taken). */
 const htmlPagesMain = (writeNewFile: WriteNewFile) =>
 	definePlugin({
-		activate(sdk) {
+		register(sdk) {
 			sdk.domainObjects.provide(HtmlPages, () => ({
 				initialState: {},
 				methods: {

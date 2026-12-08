@@ -23,7 +23,7 @@ export type MarketplaceMainOptions = Pick<MarketplaceDependencies, "which" | "pl
  */
 export function createMarketplaceMainEntry(options: MarketplaceMainOptions = {}): PluginEntry {
 	return definePlugin({
-		activate(sdk) {
+		register(sdk) {
 			sdk.domainObjects.provide(Marketplace, (ctx) => {
 				const api = createMarketplaceApi({
 					connect: async () => {

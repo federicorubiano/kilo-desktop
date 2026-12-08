@@ -4,8 +4,8 @@ import { defineDomainObject, method } from "@kilo-desktop/kernel";
 
 const nothing = z.undefined();
 
-/** The `kernel/services` key of the Kilo server daemon. */
-export const SERVER_SERVICE_KEY = "kilo.core/server";
+/** The `kernel/daemons` key of the Kilo server daemon. */
+export const SERVER_DAEMON_KEY = "kilo.core/server";
 
 /**
  * The plugins that may hold a live connection to the Kilo server: kilo.core

@@ -26,7 +26,7 @@ Start from [examples/hello-plugin](../../../examples/hello-plugin). Read
    - **Extension points** it contributes to (check
      [docs/plugins/schema.md](../../../docs/plugins/schema.md)). Add a new
      point only when something outside the owner contributes to it.
-   - **Commands, context keys, object types and services.**
+   - **Commands, context keys, object types and daemons.**
 
    Use the `design-feature` skill (`.agents/skills/design-feature/SKILL.md`)
    and [Designing a feature](../../../docs/plugin-architecture.md#designing-a-feature).
@@ -41,16 +41,17 @@ Start from [examples/hello-plugin](../../../examples/hello-plugin). Read
 4. **Declare contributions** in `plugin.json` `contributes.extensions`
    (metadata only), with `requires` entries (`"optional"`) for every point
    and domain object you use.
-5. **Implement** in `src/main` (domain providers, services, agent tools) and
+5. **Implement** in `src/main` (domain providers, daemons, agent tools) and
    `src/web` (components, commands acting on the window). Provide domain
    objects via factories `sdk.domainObjects.provide(Def, (ctx) => ({ initialState, methods, start? }))`
    and bind contributions with `sdk.extensions.implement(Point, localId, impl)`
    (or `implementWith(Point, localId, (ctx) => impl)` for imperative
    contributions that subscribe to domain objects). Never attach live domain
    object subscriptions (`subscribe` / `on` / `track`) directly on the plugin's
-   root `sdk` in `activate()` — plugins only assemble; domain objects and
+   root `sdk` in `register()` — plugins only assemble; domain objects and
    mounted views do the runtime listening (enforced by `boot.app.test.tsx`).
-   Keep `activate` fast; slow work is a `kernel/service`.
+   Keep `register` fast; put async main-process work and graceful teardown in
+   `start()` / `stop()`, and use `kernel/daemon` for supervised child processes.
 6. **Handle absence.** `sdk.domainObjects.get(X)` / `useDomainObject(X)` may be null;
    render a sensible fallback. Throw `KernelError` for expected failures.
 7. **Test test-first** (the `tdd` skill) with real kernels:

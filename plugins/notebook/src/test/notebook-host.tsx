@@ -124,7 +124,7 @@ export async function bootNotebookHost(options: NotebookHostOptions = {}) {
 	const accountState = options.account === undefined ? SIGNED_IN : options.account;
 
 	const coreMain: PluginEntry = definePlugin({
-		activate(sdk) {
+		register(sdk) {
 			if (!accountState) return;
 			const unused = () => undefined;
 			setSignedIn = (signedIn) => sdk.context.set("signedIn", signedIn);
@@ -145,7 +145,7 @@ export async function bootNotebookHost(options: NotebookHostOptions = {}) {
 		},
 	});
 	const shellWeb: PluginEntry = definePlugin({
-		activate(sdk) {
+		register(sdk) {
 			theme = sdk.domainObjects.provide(Theme, () => ({
 				initialState: {
 					mode: options.mode ?? "light",
@@ -159,7 +159,7 @@ export async function bootNotebookHost(options: NotebookHostOptions = {}) {
 		},
 	});
 	const workSessionsWeb: PluginEntry = definePlugin({
-		activate(sdk) {
+		register(sdk) {
 			sdk.domainObjects.provide(WorkSessionsWindow, () => ({
 				initialState: {
 					focus: null,
@@ -180,7 +180,7 @@ export async function bootNotebookHost(options: NotebookHostOptions = {}) {
 		},
 	});
 	const notebookMain: PluginEntry = definePlugin({
-		activate(sdk) {
+		register(sdk) {
 			notebooks = sdk.domainObjects.provide(Notebooks, () => ({
 				initialState: { settings: options.settings ?? DEFAULT_NOTEBOOK_SETTINGS, dirty: {} },
 				methods: {

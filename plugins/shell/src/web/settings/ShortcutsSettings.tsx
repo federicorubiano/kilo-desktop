@@ -3,15 +3,24 @@ import { useEffect, useState, type ComponentProps, type KeyboardEvent } from "re
 
 import {
 	chordFromKeyboardEvent,
+	defaultChords,
 	formatChord,
 	hasCommandModifier,
 	reservedChordAction,
 	serializeChord,
+	type KeybindingCommand,
 	type KeyboardPlatform,
 } from "@kilo-desktop/kernel";
 import { useKernel } from "@kilo-desktop/kernel/web";
 import { Button } from "@kilo-desktop/ui/components/button";
 import { FieldContent, FieldLegend, FieldSet } from "@kilo-desktop/ui/components/field";
+import {
+	DropdownMenu,
+	DropdownMenuContent,
+	DropdownMenuRadioGroup,
+	DropdownMenuRadioItem,
+	DropdownMenuTrigger,
+} from "@kilo-desktop/ui/components/dropdown-menu";
 import {
 	SettingsPageHeader,
 	useSettingsTarget,
@@ -131,6 +140,65 @@ function ShortcutField({
 	);
 }
 
+/** Canonical chords of a keybinding spec on this platform. */
+function chordsOf(
+	key: string,
+	keybinding: KeybindingCommand["metadata"]["keybinding"],
+	platform: KeyboardPlatform,
+): string[] {
+	return defaultChords({ key, scoped: false, metadata: { keybinding } }, platform);
+}
+
+/**
+ * A locally handled shortcut its owner lets the user change, but only among
+ * the keys it supports (Enter or ⌘ Enter to send), so it is a pick, not a recorder.
+ */
+function ShortcutChoice({
+	commandKey,
+	label,
+	choices,
+	value,
+	platform,
+	onChange,
+}: {
+	readonly commandKey: string;
+	readonly label: string;
+	readonly choices: readonly string[];
+	readonly value: string | undefined;
+	readonly platform: KeyboardPlatform;
+	readonly onChange: (chord: string) => void;
+}) {
+	const labels = chordLabels(choices, platform);
+	return (
+		<DropdownMenu>
+			<DropdownMenuTrigger
+				aria-label={`Change shortcut for ${label}`}
+				data-qa-id={`shortcut-choice-${commandKey}`}
+				className={cn(
+					SHORTCUT_CHIP,
+					"focus-visible:ring-ring/50 transition-colors outline-none hover:bg-(color:--state-selected-strong) focus-visible:ring-3 data-popup-open:bg-(color:--state-selected-strong)",
+				)}
+			>
+				<ShortcutLabels labels={chordLabels(value ? [value] : [], platform)} />
+			</DropdownMenuTrigger>
+			<DropdownMenuContent align="end">
+				<DropdownMenuRadioGroup
+					value={value ?? null}
+					onValueChange={(chord) => {
+						if (typeof chord === "string") onChange(chord);
+					}}
+				>
+					{choices.map((chord, index) => (
+						<DropdownMenuRadioItem key={chord} value={chord} closeOnClick>
+							{labels[index]}
+						</DropdownMenuRadioItem>
+					))}
+				</DropdownMenuRadioGroup>
+			</DropdownMenuContent>
+		</DropdownMenu>
+	);
+}
+
 function ShortcutListItem({
 	setting,
 	...props
@@ -227,7 +295,27 @@ export function ShortcutsSettings() {
 														<RotateCcwIcon aria-hidden />
 													</Button>
 												) : null}
-												{command.metadata.handledLocally ? (
+												{command.metadata.handledLocally &&
+												command.metadata.keybindingChoices &&
+												!command.metadata.keybindingFollows ? (
+													<ShortcutChoice
+														commandKey={command.key}
+														label={label}
+														choices={chordsOf(
+															command.key,
+															command.metadata.keybindingChoices,
+															platform,
+														)}
+														value={chords[0]}
+														platform={platform}
+														onChange={(chord) =>
+															void (chord ===
+															chordsOf(command.key, command.metadata.keybinding, platform)[0]
+																? keybindings?.methods.reset({ command: command.key })
+																: keybindings?.methods.setOverride({ command: command.key, chord }))
+														}
+													/>
+												) : command.metadata.handledLocally ? (
 													<span
 														className={cn(SHORTCUT_CHIP, "px-2.5")}
 														data-qa-id={`shortcut-fixed-${command.key}`}

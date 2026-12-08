@@ -431,7 +431,7 @@ describe("kilo-desktop://models/install deep links", () => {
 		const flagSource = testPlugin("test.flag-source", {
 			manifest: { contributes: { extensions: { "kernel/flag-source": [{ id: "remote" }] } } },
 			entry: {
-				activate(sdk) {
+				register(sdk) {
 					sdk.extensions.implement(KernelFlagSource, "remote", {
 						values: () => resolvedValues,
 						subscribe: (listener) => {

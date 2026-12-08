@@ -94,6 +94,23 @@ test.describe("Side menu session search @packaged", () => {
 		await sidemenuPage.closeWithEscape();
 	});
 
+	// The dialog caps each group at SEARCH_SESSION_RESULT_LIMIT (50), so a
+	// history far past it still answers in one screenful.
+	test("Verify the search lists no more than fifty matching sessions", async ({
+		sidemenuPage,
+		sessionListPage,
+	}) => {
+		const titles = Array.from({ length: 51 }, (_, index) => `Capped match ${index}`);
+		seeded.sessionIds.push(...(await sessionListPage.seedSessions(titles)));
+		await sessionListPage.reloadWindow();
+
+		await sidemenuPage.openSearch();
+		await sidemenuPage.typeSearchQuery("Capped match");
+
+		await sidemenuPage.verifySearchSessionResultCount(50);
+		await sidemenuPage.closeWithEscape();
+	});
+
 	test("forgets the query and the scope once closed", async ({ sidemenuPage, sessionListPage }) => {
 		const { workspace, inside } = await seedFor(sessionListPage, "Charlie");
 

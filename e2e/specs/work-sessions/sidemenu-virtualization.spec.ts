@@ -33,6 +33,23 @@ test.describe("Side menu with a long history @packaged", () => {
 		await sessionListPage.verifyListed(OLDEST);
 	});
 
+	// Reordering renders a different list, so the scroll position it was left
+	// at means nothing: the list goes back to the top.
+	// fixme: product bug, Jira TODO (ticket to be filed) — after a scroll, TanStack Virtual's queued
+	// `applyScrollAdjustment` writes land after SessionList's
+	// `scrollTo({ top: 0 })` and put the list back near the bottom.
+	test.fixme("Verify the list returns to the top when the ordering changes", async ({
+		sidemenuPage,
+		sessionListPage,
+	}) => {
+		await sessionListPage.scrollToBottom();
+		await sessionListPage.verifyListed(OLDEST);
+
+		await sidemenuPage.chooseFromViewMenu("Ordering", "Title");
+
+		await sessionListPage.verifyListScrolledToTop();
+	});
+
 	test("keeps the row list as tall as the whole history", async ({ sessionListPage }) => {
 		await sessionListPage.verifyRowListTallerThanViewport();
 	});

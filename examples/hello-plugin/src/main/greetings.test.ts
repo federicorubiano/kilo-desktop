@@ -55,7 +55,7 @@ describe("greetings", () => {
 				contributes: { extensions: { "kernel/telemetry-sink": [{ id: "sink" }] } },
 			},
 			main: definePlugin({
-				activate: (sdk) =>
+				register: (sdk) =>
 					void sdk.extensions.implement(KernelTelemetrySink, "sink", {
 						deliver: (envelope) => void delivered.push(envelope.name),
 					}),

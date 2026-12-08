@@ -66,7 +66,7 @@ function sameObject(a: ObjectRef | undefined, b: ObjectRef) {
  */
 export function createBrowserMainEntry(options: BrowserMainOptions = {}): PluginEntry {
 	return definePlugin({
-		activate(sdk) {
+		register(sdk) {
 			const host = options.host ? options.host(sdk) : mainHost(sdk).browser;
 			const windows = options.windows ?? process.platform === "win32";
 			let panes: PanesHandle | null = null;

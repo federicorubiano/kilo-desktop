@@ -47,7 +47,7 @@ function columnsWidth(): number | undefined {
  * without kilo.work-sessions' objects, kilo.shell or telemetry consent.
  */
 export const boardWebEntry = definePlugin({
-	activate(sdk) {
+	register(sdk) {
 		resetUiState();
 		sdk.domainObjects.provide(BoardWindow, (ctx) => {
 			const store = createBoardStore(ctx);

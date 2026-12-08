@@ -1,6 +1,6 @@
 {
 	"name": "@kilo-desktop/desktop",
-	"version": "1.0.0",
+	"version": "1.0.1",
 	"private": true,
 	"type": "module",
 	"description": "Electron shell for Kilo Desktop",
@@ -20,7 +20,7 @@
 		"prepare:plugins": "pnpm --filter \"@kilo-desktop/plugin-*\" -r --if-present run prepare-assets",
 		"make": "tsx config/run-packaging.ts make",
 		"package": "tsx config/run-packaging.ts package",
-		"package:e2e": "cross-env ELECTRON_ENABLE_INSPECT=true ELECTRON_SKIP_NATIVE_REBUILD=true VITE_FEATURE_FLAG_OVERRIDES=chat-layouts,update-track-switcher,external-api-apps-settings,workspace-board,local-model-catalog,nvidia-models,developer,environments-feature,local-plugins VITE_KILO_E2E_AUTH=1 pnpm run package",
+		"package:e2e": "cross-env ELECTRON_ENABLE_INSPECT=true ELECTRON_SKIP_NATIVE_REBUILD=true VITE_FEATURE_FLAG_OVERRIDES=chat-layouts,session-cleanup,update-track-switcher,external-api-apps-settings,workspace-board,local-model-catalog,nvidia-models,developer,environments-feature,local-plugins VITE_KILO_E2E_AUTH=1 pnpm run package",
 		"publish": "tsx config/run-packaging.ts publish",
 		"release:smoke": "tsx config/smoke-release-artifact.ts",
 		"release:notes": "tsx config/preview-release-notes.ts",

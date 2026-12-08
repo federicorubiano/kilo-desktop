@@ -135,7 +135,6 @@ jobs:
       contents: write
       id-token: write
     uses: ./.github/workflows/publish_helper.yml
-    secrets: inherit
     with:
       preview_build_time: ${{ needs.preflight.outputs.preview_build_time }}
       release_track: ${{ needs.preflight.outputs.release_track }}

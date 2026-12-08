@@ -2,16 +2,17 @@ import { act } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 
-import type { PluginEntry } from "@kilo-desktop/kernel";
+import { KernelKeybindings, type PluginEntry } from "@kilo-desktop/kernel";
 import type { ModelsState } from "@kilo-desktop/plugin-core/contracts";
 import { toast } from "@kilo-desktop/ui/components/sonner";
 
 import {
 	chatPaneObject,
 	MarkdownExtension,
+	type ChatMarkdownContext,
 	type MarkdownExtensionImplementation,
 } from "../contracts";
-import { agentPane, chatSummary } from "../test/chat-host";
+import { agentPane, chatSummary, workSession } from "../test/chat-host";
 import {
 	assistantMessage,
 	FakeKiloServer,
@@ -98,7 +99,7 @@ describe("the markdown-extension point", () => {
 					{ "kilo.chat/markdown-extension": [{ id: "shout" }] },
 					{
 						web: {
-							activate(sdk) {
+							register(sdk) {
 								sdk.extensions.implement(MarkdownExtension, "shout", shout);
 							},
 						},
@@ -109,6 +110,50 @@ describe("the markdown-extension point", () => {
 
 		await expect.element(page.getByTestId("acme-shout")).toHaveTextContent("credentials!");
 		expect(expectPresent('[data-qa-id="acme-shout"]').dataset.session).toBe("wses_1");
+	});
+
+	it("gives markdown extensions the worktree folder as primary in a worktree session", async () => {
+		const seen: ChatMarkdownContext[] = [];
+		const capture: MarkdownExtensionImplementation = (context) => {
+			seen.push(context);
+			return {};
+		};
+		const worktree = "/projects/app/.kilo/worktrees/fix";
+		const server = new FakeKiloServer();
+		server.addChat({
+			id: "ses_a",
+			directory: worktree,
+			title: "Chat",
+			messages: chatWith([reply("Edited `apps/desktop/config/desktop-version.ts`.")]),
+		});
+		await renderChat({
+			server,
+			directory: worktree,
+			workSession: workSession({ branch: "kilo/fix", directory: worktree }),
+			pane: agentPane({ object: chatPaneObject("ses_a") }),
+			chats: [chatSummary("ses_a", { directory: worktree })],
+			plugins: [
+				contributor(
+					{ "kilo.chat/markdown-extension": [{ id: "capture" }] },
+					{
+						web: {
+							register(sdk) {
+								sdk.extensions.implement(MarkdownExtension, "capture", capture);
+							},
+						},
+					},
+				),
+			],
+		});
+
+		await expect.element(page.getByText(QUESTION).first()).toBeInTheDocument();
+		await expect
+			.poll(() => seen.at(-1)?.workspaceFolders)
+			.toEqual([
+				{ path: worktree, isPrimary: true },
+				{ path: "/projects/lib", isPrimary: false },
+			]);
+		await expect.element(page.getByTestId("kilo-composer-session-mode")).toHaveTextContent("fix");
 	});
 });
 
@@ -491,6 +536,20 @@ describe("editing a prompt", () => {
 		await page.getByTestId("kilo-edit-message-dialog-confirm").click();
 
 		await expect.poll(() => revertsAndPrompts(host.server)).toEqual(["revert", "prompt_async"]);
+	});
+
+	it("adds a line on Enter and asks to save on ⌘/Ctrl+Enter when that sends", async () => {
+		const host = await showChat(chatWith([reply("Read it.")]));
+		await host.host.renderer.kernelSdk.domainObjects
+			.get(KernelKeybindings)!
+			.methods.setOverride({ command: "kilo.chat/send-message", chord: "Meta+Enter" });
+		await startEditing();
+
+		await userEvent.keyboard("{Enter}");
+		await expect.element(page.getByTestId("kilo-edit-message-dialog")).not.toBeInTheDocument();
+		await userEvent.keyboard("{Meta>}{Enter}{/Meta}");
+		await expect.element(page.getByTestId("kilo-edit-message-dialog")).toBeVisible();
+		expect(changesSent(host.server)).toBe(0);
 	});
 
 	it("keeps editing when the revert fails, sending nothing", async () => {

@@ -65,7 +65,7 @@ export interface KernelOptions {
 	readonly skipActivation?: () => boolean;
 	/** Checked after hydration; true leaves the plugin `disabled`: never activated, no contributions. */
 	readonly isDisabled?: (pluginId: string) => boolean;
-	/** Runs before a plugin's `deactivate` (main: stops its services). */
+	/** Runs before a plugin's `deactivate` (main: stops its services and runs `stop()`). */
 	readonly beforeDeactivate?: (pluginId: string) => void | Promise<void>;
 	/** Builds the host services injected into one plugin's sdk. */
 	readonly hostServices?: (
@@ -90,6 +90,11 @@ export interface Kernel {
 	/** The kernel's own privileged sdk (owner `kernel`). */
 	readonly kernelSdk: PluginSdk;
 	activate(): Promise<void>;
+	/**
+	 * Stops following `when` transitions and awaits any in-flight initial
+	 * activation or `when` reconciliation before shutting down services and plugins.
+	 */
+	prepareDeactivate(): Promise<void>;
 	deactivate(): Promise<void>;
 	/**
 	 * Waits for in-flight cross-process deliveries and for plugins starting or
@@ -299,8 +304,13 @@ export function createKernel(options: KernelOptions): Kernel {
 		const started = Date.now();
 		try {
 			if (plugin.entry) {
+				if (options.process === "renderer" && (plugin.entry.start || plugin.entry.stop)) {
+					logger.warn(
+						`Plugin "${pluginId}" defines main-process start/stop hooks in its renderer entry; ignoring them.`,
+					);
+				}
 				await withTimeout(
-					Promise.resolve().then(() => plugin.entry!.activate(activation.sdk)),
+					Promise.resolve().then(() => plugin.entry!.register(activation.sdk)),
 					budget.failMs,
 					() => new KernelError("TIMEOUT", `Activation exceeded ${budget.failMs} ms.`),
 				);
@@ -339,22 +349,10 @@ export function createKernel(options: KernelOptions): Kernel {
 		const activation = activations.get(pluginId);
 		if (!activation) return;
 		setState(pluginId, "deactivating");
-		const entry = discovery.plugins.find((plugin) => plugin.manifest.id === pluginId)?.entry;
 		try {
 			await options.beforeDeactivate?.(pluginId);
 		} catch (error) {
 			logger.error(`Preparing "${pluginId}" to deactivate failed`, error);
-		}
-		try {
-			if (entry?.deactivate) {
-				await withTimeout(
-					Promise.resolve().then(() => entry.deactivate!()),
-					budget.failMs,
-					() => new KernelError("TIMEOUT", `Deactivation exceeded ${budget.failMs} ms.`),
-				);
-			}
-		} catch (error) {
-			logger.error(`Plugin "${pluginId}" failed to deactivate cleanly`, error);
 		}
 		activation.active = false;
 		await activation.scope.dispose((error) =>
@@ -392,19 +390,30 @@ export function createKernel(options: KernelOptions): Kernel {
 		await activatePlugin(plugin);
 	};
 
+	let deactivating = false;
+
 	/** Brings a plugin behind a `when` in line with it; calls are serialised through `followWhen`. */
 	const reconcile = async (plugin: DiscoveredPlugin): Promise<void> => {
 		const pluginId = plugin.manifest.id;
 		const state = states.get(pluginId);
 		if (whenHolds(plugin)) {
-			if (state === "inactive") await startGated(plugin);
+			if (state === "inactive" && !deactivating) await startGated(plugin);
 		} else if (state === "active") {
 			await deactivatePlugin(pluginId, "inactive");
 		}
 	};
+	let activating: Promise<void> = Promise.resolve();
 	let reconciling: Promise<void> = Promise.resolve();
 	let stopFollowing: (() => void) | undefined;
+	const stopTransitions = async (): Promise<void> => {
+		deactivating = true;
+		stopFollowing?.();
+		stopFollowing = undefined;
+		await activating;
+		await reconciling;
+	};
 	const followWhen = (plugins: readonly DiscoveredPlugin[]) => {
+		if (deactivating) return;
 		// Stops in reverse activation order, so a plugin stops before those it uses, as at quit.
 		const stopping = plugins.filter((plugin) => !whenHolds(plugin)).reverse();
 		const starting = plugins.filter((plugin) => whenHolds(plugin));
@@ -439,41 +448,48 @@ export function createKernel(options: KernelOptions): Kernel {
 		domainObjects,
 		contextKeys,
 		kernelSdk,
-		async activate() {
-			await hydrate();
-			if (options.skipActivation?.()) return;
-			for (const plugin of discovery.plugins) {
-				if (options.isDisabled?.(plugin.manifest.id)) setState(plugin.manifest.id, "disabled");
-			}
-			for (const contribution of discovery.contributions) {
-				if (
-					states.get(contribution.pluginId) === "resolved" &&
-					manifests.get(contribution.pluginId)?.when === undefined
-				) {
-					extensions.addManifestContribution(withResources(contribution));
+		activate() {
+			const run = (async () => {
+				await hydrate();
+				if (options.skipActivation?.() || deactivating) return;
+				for (const plugin of discovery.plugins) {
+					if (options.isDisabled?.(plugin.manifest.id)) setState(plugin.manifest.id, "disabled");
 				}
-			}
-			for (const plugin of discovery.plugins) {
-				if (plugin.status !== "resolved" || states.get(plugin.manifest.id) !== "resolved") continue;
-				// Plugins activate one at a time in dependency order so each sees its dependencies active.
-				// react-doctor-disable-next-line react-doctor/async-await-in-loop
-				if (plugin.manifest.when === undefined) await activatePlugin(plugin);
-				else if (whenHolds(plugin)) await startGated(plugin);
-				else setState(plugin.manifest.id, "inactive");
-			}
-			if (gated.length === 0) return;
-			stopFollowing = contextKeys.subscribe((changed) => {
-				followWhen(
-					gated.filter((plugin) => whenKeys(plugin.manifest.when).some((key) => changed.has(key))),
-				);
-			});
-			// Catch up on changes made while later plugins were still activating.
-			followWhen(gated);
+				for (const contribution of discovery.contributions) {
+					if (
+						states.get(contribution.pluginId) === "resolved" &&
+						manifests.get(contribution.pluginId)?.when === undefined
+					) {
+						extensions.addManifestContribution(withResources(contribution));
+					}
+				}
+				for (const plugin of discovery.plugins) {
+					if (deactivating) return;
+					if (plugin.status !== "resolved" || states.get(plugin.manifest.id) !== "resolved")
+						continue;
+					// Plugins activate one at a time in dependency order so each sees its dependencies active.
+					// react-doctor-disable-next-line react-doctor/async-await-in-loop
+					if (plugin.manifest.when === undefined) await activatePlugin(plugin);
+					else if (whenHolds(plugin)) await startGated(plugin);
+					else setState(plugin.manifest.id, "inactive");
+				}
+				if (gated.length === 0 || deactivating) return;
+				stopFollowing = contextKeys.subscribe((changed) => {
+					followWhen(
+						gated.filter((plugin) =>
+							whenKeys(plugin.manifest.when).some((key) => changed.has(key)),
+						),
+					);
+				});
+				// Catch up on changes made while later plugins were still activating.
+				followWhen(gated);
+			})();
+			activating = run.catch(() => undefined);
+			return run;
 		},
+		prepareDeactivate: stopTransitions,
 		async deactivate() {
-			stopFollowing?.();
-			stopFollowing = undefined;
-			await reconciling;
+			await stopTransitions();
 			for (const plugin of [...discovery.plugins].reverse()) {
 				// Deactivate in reverse dependency order so no plugin outlives a dependent.
 				// react-doctor-disable-next-line react-doctor/async-await-in-loop

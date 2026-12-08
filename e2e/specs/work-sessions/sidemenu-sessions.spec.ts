@@ -99,6 +99,31 @@ test.describe("Side menu with sessions @packaged", () => {
 		await sessionListPage.verifyListed(SESSION);
 	});
 
+	// The field takes the focus while it is open, so ending the rename has to
+	// hand it back to the row rather than dropping it on the document.
+	test("Verify the focus returns to the row when a rename ends", async ({ sessionListPage }) => {
+		await sessionListPage.startRename(SESSION);
+		await sessionListPage.cancelRename();
+
+		await sessionListPage.verifyRenameClosed();
+		await sessionListPage.verifyRowFocused(SESSION);
+	});
+
+	// An archived session cannot be pinned, and Restore takes Archive's place.
+	test("Verify an archived session offers Restore, and neither Pin nor Archive", async ({
+		sidemenuPage,
+		sessionListPage,
+	}) => {
+		await sessionListPage.archive(SESSION);
+		await sidemenuPage.expandArchivedShelf();
+		await sessionListPage.verifyArchivedListed(SESSION);
+
+		await sessionListPage.openRowMenu(SESSION);
+		await sessionListPage.verifyArchivedRowMenuOffersRestoreOnly();
+
+		await sidemenuPage.closeWithEscape();
+	});
+
 	test("says why the session search is empty, per query and scope", async ({ sidemenuPage }) => {
 		await sidemenuPage.openSearch();
 		await sidemenuPage.verifySearchDialogOpen();

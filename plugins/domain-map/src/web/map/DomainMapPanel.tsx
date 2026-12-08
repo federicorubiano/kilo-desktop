@@ -1,30 +1,45 @@
 import { useRef, useState } from "react";
-import { PanelRightIcon, RotateCcwIcon } from "lucide-react";
+import {
+	ActivityIcon,
+	BlocksIcon,
+	CameraIcon,
+	PanelRightIcon,
+	RotateCcwIcon,
+	type LucideIcon,
+} from "lucide-react";
 
 import { Button } from "@kilo-desktop/ui/components/button";
 import { Label } from "@kilo-desktop/ui/components/label";
 import { ResizableHandle } from "@kilo-desktop/ui/components/resizable";
 import { Switch } from "@kilo-desktop/ui/components/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@kilo-desktop/ui/components/tabs";
+import { cn } from "@kilo-desktop/ui/lib/utils";
 
 import type { ActivityEntry } from "./activity-log";
 import { MAP_COLORS } from "./DomainMapScene";
 import { usersOf, type DomainMap, type MapDomain } from "./model";
 import { ActivityLine, Legend, MapCounts, MapStage } from "./parts";
-import { mapPreferences, useMapPreferences, type MapPreferencesState } from "./preferences";
+import {
+	effectiveMapPreferences,
+	mapPreferences,
+	useMapPreferences,
+	type MapPreferencesState,
+} from "./preferences";
 import { useLiveDomainMap } from "./useLiveDomainMap";
+
+type SectionToggleKey = keyof Pick<MapPreferencesState, "showRuntime" | "showAssembly">;
 
 type Switchable = keyof Pick<
 	MapPreferencesState,
-	| "live"
+	| "showEvents"
 	| "showState"
+	| "activeOnly"
 	| "includeUnprovided"
 	| "rotate"
-	| "showPlugins"
+	| "showDomainObjects"
 	| "showPoints"
-	| "showUses"
+	| "showFeeds"
 	| "showCopies"
-	| "onlyActive"
 >;
 
 interface SwitchOption {
@@ -32,111 +47,97 @@ interface SwitchOption {
 	readonly key: Switchable;
 	readonly label: string;
 	readonly hint: string;
-}
-
-interface SwitchSubgroup {
-	readonly label?: string;
-	readonly switches: readonly SwitchOption[];
+	readonly isChecked?: (preferences: MapPreferencesState) => boolean;
+	readonly isDisabled?: (preferences: MapPreferencesState) => boolean;
 }
 
 interface SwitchSection {
 	readonly id: string;
 	readonly title: string;
-	readonly description: string;
-	readonly groups: readonly SwitchSubgroup[];
+	readonly icon: LucideIcon;
+	readonly toggleKey?: SectionToggleKey;
+	readonly switches: readonly SwitchOption[];
 }
 
 const DISPLAY_SECTIONS: readonly SwitchSection[] = [
 	{
 		id: "runtime",
-		title: "Runtime",
-		description: "Running app objects and live traffic between them.",
-		groups: [
+		title: "Activity",
+		icon: ActivityIcon,
+		toggleKey: "showRuntime",
+		switches: [
 			{
-				label: "Lines",
-				switches: [
-					{
-						id: "uses",
-						key: "showUses",
-						label: "Subscriptions",
-						hint: "Live listeners between domain objects, views, and plugins",
-					},
-					{
-						id: "copies",
-						key: "showCopies",
-						label: "Copied",
-						hint: "Main-process domain objects mirrored into this window",
-					},
-					{
-						id: "only-active",
-						key: "onlyActive",
-						label: "Only active",
-						hint: "Hide resting subscription lines until traffic flows",
-					},
-				],
+				id: "events",
+				key: "showEvents",
+				label: "Events",
+				hint: "Watch domain object events",
 			},
 			{
-				label: "Traffic",
-				switches: [
-					{
-						id: "animate",
-						key: "live",
-						label: "Live",
-						hint: "Stream animated pulses and record activity",
-					},
-					{
-						id: "state",
-						key: "showState",
-						label: "State changes",
-						hint: "Include state updates alongside named events",
-					},
-				],
+				id: "state",
+				key: "showState",
+				label: "State changes",
+				hint: "Watch domain object state updates",
+			},
+			{
+				id: "active-only",
+				key: "activeOnly",
+				label: "Active subscriptions only",
+				hint: "Only show event and state change lines when active",
+				isDisabled: (preferences) => !preferences.showEvents && !preferences.showState,
+			},
+			{
+				id: "copies",
+				key: "showCopies",
+				label: "Proxies",
+				hint: "Main-process domain objects proxied into this window",
 			},
 		],
 	},
 	{
-		id: "assembly",
-		title: "Assembly",
-		description: "How plugins wire the application at startup.",
-		groups: [
+		id: "plugins",
+		title: "Plugins",
+		icon: BlocksIcon,
+		toggleKey: "showAssembly",
+		switches: [
 			{
-				switches: [
-					{
-						id: "plugins",
-						key: "showPlugins",
-						label: "Plugins",
-						hint: "Delivery platforms in each process",
-					},
-					{
-						id: "points",
-						key: "showPoints",
-						label: "Extension points",
-						hint: "Slots and plugin contribution lines",
-					},
-					{
-						id: "unprovided",
-						key: "includeUnprovided",
-						label: "Not provided",
-						hint: "Declared domain objects currently inactive",
-					},
-				],
+				id: "domain-objects",
+				key: "showDomainObjects",
+				label: "Domain objects",
+				hint: "Domain objects owned by each plugin",
+				isChecked: (preferences) => preferences.showRuntime || preferences.showDomainObjects,
+				isDisabled: (preferences) => preferences.showRuntime,
+			},
+			{
+				id: "points",
+				key: "showPoints",
+				label: "Extension points",
+				hint: "Slots plugins expose for others to extend",
+			},
+			{
+				id: "contributions",
+				key: "showFeeds",
+				label: "Contributions",
+				hint: "Lines from plugins to the extension points they contribute to",
+			},
+			{
+				id: "unprovided",
+				key: "includeUnprovided",
+				label: "Inactive domain objects",
+				hint: "Declared by disabled, gated, or unavailable plugins",
+				isDisabled: (preferences) => !preferences.showRuntime && !preferences.showDomainObjects,
 			},
 		],
 	},
 	{
 		id: "camera",
 		title: "Camera",
-		description: "3D viewport motion.",
-		groups: [
+		icon: CameraIcon,
+		switches: [
 			{
-				switches: [
-					{
-						id: "rotate",
-						key: "rotate",
-						label: "Auto-rotate",
-						hint: "Gently orbit around the scene",
-					},
-				],
+				id: "rotate",
+				key: "rotate",
+				label: "Auto-rotate",
+				hint: "Gently orbit around the scene",
 			},
 		],
 	},
@@ -171,16 +172,23 @@ function ToggleRow({
 	label,
 	hint,
 	checked,
+	disabled = false,
 	onChange,
 }: {
 	readonly id: string;
 	readonly label: string;
 	readonly hint: string;
 	readonly checked: boolean;
+	readonly disabled?: boolean;
 	readonly onChange: (checked: boolean) => void;
 }) {
 	return (
-		<Label className="flex cursor-pointer items-center justify-between gap-3 py-1 font-normal">
+		<Label
+			className={cn(
+				"flex items-center justify-between gap-3 py-1 font-normal",
+				disabled ? "cursor-not-allowed opacity-50" : "cursor-pointer",
+			)}
+		>
 			<span className="min-w-0">
 				<span className="text-foreground block text-xs font-medium">{label}</span>
 				<span className="text-muted-foreground block text-[11px] leading-snug">{hint}</span>
@@ -188,6 +196,7 @@ function ToggleRow({
 			<Switch
 				size="sm"
 				checked={checked}
+				disabled={disabled}
 				onCheckedChange={onChange}
 				data-qa-id={`domain-map-${id}`}
 			/>
@@ -198,41 +207,52 @@ function ToggleRow({
 function DisplayControls({ preferences }: { readonly preferences: MapPreferencesState }) {
 	return (
 		<div
-			className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-3"
+			className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-3"
 			data-qa-id="domain-map-display"
 		>
-			{DISPLAY_SECTIONS.map((section) => (
-				<section
-					key={section.id}
-					aria-label={section.title}
-					data-qa-id={`domain-map-section-${section.id}`}
-					className="flex flex-col gap-2 border-b pb-3 last:border-b-0 last:pb-0"
-				>
-					<div>
-						<h3 className="text-foreground text-xs font-semibold">{section.title}</h3>
-						<p className="text-muted-foreground text-[11px]">{section.description}</p>
-					</div>
-					{section.groups.map((group) => (
-						<div key={group.label ?? section.id} className="flex flex-col gap-1">
-							{group.label ? (
-								<span className="text-muted-foreground/80 mt-0.5 text-[10px] font-medium tracking-wide uppercase">
-									{group.label}
-								</span>
+			{DISPLAY_SECTIONS.map((section) => {
+				const toggleKey = section.toggleKey;
+				const enabled = toggleKey ? preferences[toggleKey] : true;
+				const Icon = section.icon;
+				return (
+					<section
+						key={section.id}
+						aria-label={section.title}
+						data-qa-id={`domain-map-section-${section.id}`}
+						className="bg-card/40 overflow-hidden rounded-lg border"
+					>
+						<div className="bg-muted/50 flex min-h-9 items-center justify-between gap-3 border-b px-3 py-2">
+							<div className="flex min-w-0 items-center gap-1.5">
+								<Icon aria-hidden="true" className="text-muted-foreground size-3.5 shrink-0" />
+								<h3 className="text-foreground text-[11px] font-semibold tracking-wider uppercase">
+									{section.title}
+								</h3>
+							</div>
+							{toggleKey ? (
+								<Switch
+									checked={enabled}
+									onCheckedChange={(on) => mapPreferences.set({ [toggleKey]: on })}
+									aria-label={section.title}
+									data-qa-id={`domain-map-section-${section.id}-toggle`}
+								/>
 							) : null}
-							{group.switches.map(({ id, key, label, hint }) => (
+						</div>
+						<div className="flex flex-col gap-1 px-3 py-2">
+							{section.switches.map(({ id, key, label, hint, isChecked, isDisabled }) => (
 								<ToggleRow
 									key={id}
 									id={id}
 									label={label}
 									hint={hint}
-									checked={preferences[key]}
+									checked={isChecked ? isChecked(preferences) : preferences[key]}
+									disabled={!enabled || Boolean(isDisabled?.(preferences))}
 									onChange={(on) => mapPreferences.set({ [key]: on })}
 								/>
 							))}
 						</div>
-					))}
-				</section>
-			))}
+					</section>
+				);
+			})}
 		</div>
 	);
 }
@@ -334,6 +354,7 @@ function LiveLog({
  */
 export function DomainMapPanel() {
 	const preferences = useMapPreferences();
+	const effective = effectiveMapPreferences(preferences);
 	const [selected, setSelected] = useState<string | null>(null);
 	const { canvasRef, scene, failure, map, entries } = useLiveDomainMap({
 		selected,
@@ -346,7 +367,13 @@ export function DomainMapPanel() {
 		<div className="flex min-h-0 flex-1 flex-col" data-qa-id="domain-map-panel">
 			<div ref={row} className="flex min-h-0 flex-1">
 				<MapStage canvasRef={canvasRef} failure={failure} className="min-h-[280px] flex-1">
-					<MapCounts map={map} />
+					<MapCounts
+						map={map}
+						showDomains={effective.showDomains}
+						showSubscriptions={effective.showSubscriptions}
+						showPlugins={effective.showPlugins}
+						showFeeds={effective.showFeeds}
+					/>
 					<div className="absolute top-2 right-2 flex items-center gap-1">
 						<Button
 							variant="ghost"
@@ -373,7 +400,16 @@ export function DomainMapPanel() {
 							<PanelRightIcon />
 						</Button>
 					</div>
-					<Legend map={map} showUses={preferences.showUses} showCopies={preferences.showCopies} />
+					<Legend
+						map={map}
+						showDomains={effective.showDomains}
+						showEventUses={effective.showEventUses}
+						showStateUses={effective.showStateUses}
+						showCopies={effective.showCopies}
+						showFeeds={effective.showFeeds}
+						showEvents={effective.showEvents}
+						showState={effective.showState}
+					/>
 				</MapStage>
 				{preferences.showLog ? (
 					<aside
@@ -406,10 +442,10 @@ export function DomainMapPanel() {
 								</TabsTrigger>
 								<TabsTrigger
 									value="activity"
-									className="text-xs"
 									data-qa-id="domain-map-tab-activity"
+									className="data-[state=active]:border-primary h-full flex-1 rounded-none border-b-2 border-transparent px-3 text-xs data-[state=active]:bg-transparent data-[state=active]:shadow-none"
 								>
-									Activity
+									Activity Log
 								</TabsTrigger>
 							</TabsList>
 							<TabsContent value="display" className="flex min-h-0 flex-1 flex-col">

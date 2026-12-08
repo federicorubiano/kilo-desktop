@@ -56,25 +56,15 @@
 	],
 	"contributes": {
 		"extensions": {
-			"kernel/service": [
+			"kernel/daemon": [
 				{
 					"id": "router",
 					"title": "Local model server",
-					"kind": "daemon",
 					"startOn": "window-shown",
 					"restart": {
 						"policy": "never"
 					},
 					"stopTimeoutMs": 6000
-				},
-				{
-					"id": "import",
-					"title": "Import Anaconda Desktop models",
-					"kind": "task",
-					"startOn": "window-shown",
-					"restart": {
-						"policy": "never"
-					}
 				}
 			],
 			"kilo.core/ai-provider": [

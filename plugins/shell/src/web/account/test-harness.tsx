@@ -79,7 +79,7 @@ function fakeCore(initial: AccountState, termsAccepted: boolean, acceptFails: bo
 	const accept = vi.fn();
 	let setAccount: (state: AccountState) => void = () => {};
 	const main: PluginEntry = {
-		activate(sdk) {
+		register(sdk) {
 			const account = sdk.domainObjects.provide(KiloAccount, () => ({
 				initialState: initial,
 				methods,
@@ -154,7 +154,7 @@ export async function bootAccount(
 	);
 	const openSettings = vi.fn();
 	const shellMain: PluginEntry = {
-		activate(sdk) {
+		register(sdk) {
 			sdk.domainObjects.provide(Navigation, () => ({
 				initialState: { windows: {} },
 				methods: {
@@ -164,13 +164,15 @@ export async function bootAccount(
 					},
 					goHome: () => {},
 					openDialog: () => {},
+					openTakeover: () => {},
+					closeTakeover: () => {},
 					reportLocation: () => {},
 				},
 			}));
 		},
 	};
 	const shellWeb: PluginEntry = {
-		activate(sdk) {
+		register(sdk) {
 			activateAccount(sdk);
 			sdk.extensions.implement(SidebarNotice, "test-sidebar-account", HostedSidebarAccount);
 		},

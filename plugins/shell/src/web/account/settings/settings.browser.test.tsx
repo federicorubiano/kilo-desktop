@@ -16,7 +16,7 @@ const gatewayHost: HostedPlugin = {
 		contributes: { extensions: { "kilo.shell/dialog": [{ id: "gateway", title: "Gateway" }] } },
 	}),
 	web: {
-		activate: (sdk) => {
+		register: (sdk) => {
 			sdk.extensions.implement(Dialog, "gateway", () => (
 				<div data-qa-id="hosted-gateway">
 					<KiloGatewayAccountPanel />

@@ -14,7 +14,7 @@ import { DOMAIN_MAP_VISIBLE_STORAGE_KEY, domainMapVisibility } from "./visibilit
  * behind the `developer` flag (its manifest `when`).
  */
 export const domainMapWebEntry = definePlugin({
-	activate(sdk) {
+	register(sdk) {
 		// The map's view preferences start fresh each time the plugin starts.
 		mapPreferences.reset();
 		const syncVisibility = () => sdk.context.set("visible", domainMapVisibility.current);

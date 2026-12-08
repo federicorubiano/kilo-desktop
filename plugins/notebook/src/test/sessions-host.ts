@@ -142,7 +142,7 @@ export function createSessionsHost(initialPanes: readonly Pane[] = []): Sessions
 	}
 
 	const entry: PluginEntry = definePlugin({
-		activate(sdk) {
+		register(sdk) {
 			sdkRef = sdk;
 			workSessions = sdk.domainObjects.provide(WorkSessions, () => ({
 				initialState: { workSessions: [session()] },

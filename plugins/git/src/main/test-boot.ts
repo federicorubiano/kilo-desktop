@@ -8,8 +8,10 @@ import {
 	definePlugin,
 	KernelError,
 	type DomainObjectProvider,
+	type FlagValue,
 	type KernelLogger,
 	type PluginEntry,
+	type PluginRegistration,
 	type PluginSdk,
 } from "@kilo-desktop/kernel";
 import { createMainKernel, type MainKernel } from "@kilo-desktop/kernel/main";
@@ -103,7 +105,7 @@ export function fakeCore(options: FakeCoreOptions = {}) {
 	const names = [...(options.names ?? [])];
 	let chats: DomainObjectProvider<typeof Chats> | undefined;
 	const entry: PluginEntry = definePlugin({
-		activate(sdk) {
+		register(sdk) {
 			chats = sdk.domainObjects.provide(Chats, () => ({
 				initialState: {
 					ready: true,
@@ -230,7 +232,7 @@ export function fakeWorkSessions(options: FakeWorkSessionsOptions = {}) {
 	}
 
 	const entry: PluginEntry = definePlugin({
-		activate(sdk: PluginSdk) {
+		register(sdk: PluginSdk) {
 			const workspaces = options.workspaces ?? [WORKSPACE];
 			sdk.domainObjects.provide(Workspaces, () => ({
 				initialState: {
@@ -260,7 +262,20 @@ export function fakeWorkSessions(options: FakeWorkSessionsOptions = {}) {
 					rename: unused,
 					setPinned: unused,
 					setArchived: unused,
-					remove: unused,
+					remove: ({ id, removeCopy, keepCopy }) => {
+						const provider = workSessions!;
+						const target = provider.state.workSessions.find((candidate) => candidate.id === id);
+						if (!target) return { deleted: false };
+						provider.setState({
+							workSessions: provider.state.workSessions.filter((candidate) => candidate.id !== id),
+						});
+						provider.emit("deleted", {
+							workSession: target,
+							...(removeCopy ? { removeCopy: true } : {}),
+							...(keepCopy ? { keepCopy: true } : {}),
+						});
+						return { deleted: true };
+					},
 					isolationOptions: () => null,
 					setBranch: ({ id, branch }) => {
 						branches.push({ id, branch });
@@ -300,6 +315,9 @@ export function fakeWorkSessions(options: FakeWorkSessionsOptions = {}) {
 			)!;
 			change(workSessionId, { chatIds: [...before.chatIds, chatId] });
 		},
+		update(workSessionId: string, patch: Partial<WorkSession>) {
+			return change(workSessionId, patch);
+		},
 		remove(workSessionId: string) {
 			const provider = workSessions!;
 			const removed = provider.state.workSessions.find(
@@ -326,6 +344,8 @@ export interface BootGitMainOptions {
 	readonly workSessions?: FakeWorkSessionsOptions | null;
 	/** kilo.git's storage, shared across boots to restart. */
 	readonly storage?: MemoryStorage;
+	readonly flags?: Readonly<Record<string, FlagValue>>;
+	readonly plugins?: readonly PluginRegistration[];
 	readonly logger?: KernelLogger;
 }
 
@@ -343,7 +363,7 @@ export async function bootGitMain(options: BootGitMainOptions) {
 	const workSessions =
 		options.workSessions === null ? null : fakeWorkSessions(options.workSessions ?? {});
 	const kernel = createMainKernel({
-		host: createTestHost(),
+		host: createTestHost(options.flags ? { flagOverrides: options.flags } : undefined),
 		registrations: [
 			...(core
 				? [{ manifest: coreManifest, definitions: CORE_DEFINITIONS, entry: core.entry }]
@@ -358,6 +378,7 @@ export async function bootGitMain(options: BootGitMainOptions) {
 					]
 				: []),
 			{ manifest, definitions: GIT_DEFINITIONS, entry: options.entry },
+			...(options.plugins ?? []),
 		],
 		hostServices: (pluginId) =>
 			pluginId === GIT_PLUGIN_ID

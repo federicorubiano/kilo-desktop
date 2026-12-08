@@ -59,7 +59,7 @@ function fakeAccountMain(options: AnacondaHostOptions) {
 		siteDomain: vi.fn(async () => "anaconda.com"),
 	};
 	const entry: PluginEntry = {
-		activate(sdk) {
+		register(sdk) {
 			provider = sdk.domainObjects.provide(AnacondaAccount, () => ({
 				initialState: { session: options.session ?? { status: "anonymous" }, signingIn: false },
 				methods,

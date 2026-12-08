@@ -149,7 +149,7 @@ export async function bootEnvironmentsHost(options: EnvironmentsHostOptions = {}
 		handlers[method] ?? handlers[ORIGIN_KEYS[method] ?? ""];
 
 	const environmentsMain = definePlugin({
-		activate(sdk) {
+		register(sdk) {
 			conda = sdk.domainObjects.provide(Conda, () => ({
 				initialState: { status: options.status ?? "ready" },
 				methods: Object.fromEntries(
@@ -172,7 +172,7 @@ export async function bootEnvironmentsHost(options: EnvironmentsHostOptions = {}
 	});
 
 	const coreMain = definePlugin({
-		activate(sdk) {
+		register(sdk) {
 			if (!options.identity) return;
 			const initialIdentity = options.identity;
 			const unused = () => undefined;
@@ -191,7 +191,7 @@ export async function bootEnvironmentsHost(options: EnvironmentsHostOptions = {}
 	});
 
 	const anacondaMain = definePlugin({
-		activate(sdk) {
+		register(sdk) {
 			const anaconda = options.anaconda;
 			if (!anaconda) return;
 			const done = { ok: true as const };
@@ -225,7 +225,7 @@ export async function bootEnvironmentsHost(options: EnvironmentsHostOptions = {}
 	});
 
 	const shellMain = definePlugin({
-		activate(sdk) {
+		register(sdk) {
 			const navigation = sdk.domainObjects.provide(Navigation, () => ({
 				initialState: {
 					windows: {
@@ -244,6 +244,8 @@ export async function bootEnvironmentsHost(options: EnvironmentsHostOptions = {}
 					openSettings: ({ section }) => void settingsOpened.push(section),
 					goHome: () => undefined,
 					openDialog: () => undefined,
+					openTakeover: () => undefined,
+					closeTakeover: () => undefined,
 					reportLocation: () => undefined,
 				},
 			}));
@@ -253,7 +255,7 @@ export async function bootEnvironmentsHost(options: EnvironmentsHostOptions = {}
 	const telemetrySink = testPlugin("test.telemetry-sink", {
 		manifest: { contributes: { extensions: { "kernel/telemetry-sink": [{ id: "sink" }] } } },
 		entry: {
-			activate: (sdk) => {
+			register: (sdk) => {
 				sdk.extensions.implement(KernelTelemetrySink, "sink", {
 					deliver: async ({ name, data }) => {
 						const event = { event: name, data };
@@ -291,7 +293,7 @@ export async function bootEnvironmentsHost(options: EnvironmentsHostOptions = {}
 				manifest,
 				definitions: ENVIRONMENTS_DEFINITIONS,
 				// Always a window entry: main only takes window calls from plugins that run there.
-				entry: options.webEntry ?? definePlugin({ activate: () => {} }),
+				entry: options.webEntry ?? definePlugin({ register: () => {} }),
 			},
 		],
 		...(options.pathForFile ? { pathForFile: options.pathForFile } : {}),

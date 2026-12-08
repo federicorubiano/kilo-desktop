@@ -93,14 +93,37 @@ function Key({ sample, children }: { readonly sample: ReactNode; readonly childr
 }
 
 /** What's on the map, across the top of the scene. */
-export function MapCounts({ map }: { readonly map: DomainMap }) {
+export function MapCounts({
+	map,
+	showDomains = true,
+	showSubscriptions = true,
+	showPlugins = true,
+	showFeeds = false,
+}: {
+	readonly map: DomainMap;
+	readonly showDomains?: boolean;
+	readonly showSubscriptions?: boolean;
+	readonly showPlugins?: boolean;
+	readonly showFeeds?: boolean;
+}) {
+	const parts: string[] = [];
+	if (!showSubscriptions && showPlugins && map.plugins.length > 0) {
+		parts.push(`${map.plugins.length} plugins`);
+	}
+	if (showDomains) {
+		parts.push(`${map.domains.length} domain objects`);
+		if (showSubscriptions) parts.push(`${map.uses.length} subscriptions`);
+	}
+	if (map.points.length > 0) {
+		parts.push(`${map.points.length} extension points`);
+		if (!showSubscriptions && showFeeds) parts.push(`${map.feeds.length} contributions`);
+	}
 	return (
 		<div
 			className="pointer-events-none absolute inset-x-3 top-3 text-[11px] text-white/70"
 			data-qa-id="domain-map-counts"
 		>
-			{map.domains.length} domain objects · {map.uses.length} subscriptions
-			{map.points.length > 0 ? ` · ${map.points.length} extension points` : ""}
+			{parts.length > 0 ? parts.join(" · ") : "Nothing shown"}
 		</div>
 	);
 }
@@ -108,46 +131,82 @@ export function MapCounts({ map }: { readonly map: DomainMap }) {
 /** What the shapes and lines mean, along the bottom of the scene, drawn as the scene draws them. */
 export function Legend({
 	map,
-	showUses,
+	showDomains = true,
+	showEventUses,
+	showStateUses,
 	showCopies,
+	showFeeds,
+	showEvents = true,
+	showState = true,
 }: {
 	readonly map: DomainMap;
-	readonly showUses: boolean;
+	readonly showDomains?: boolean;
+	readonly showEventUses: boolean;
+	readonly showStateUses: boolean;
 	readonly showCopies: boolean;
+	readonly showFeeds: boolean;
+	readonly showEvents?: boolean;
+	readonly showState?: boolean;
 }) {
 	return (
 		<div
 			data-qa-id="domain-map-legend"
 			className="pointer-events-none absolute inset-x-3 bottom-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-[10px] text-white/70"
 		>
-			<Key sample={<SphereSample color={MAP_COLORS.domain} />}>domain object</Key>
-			{map.contributions.length > 0 ? (
-				<Key sample={<ContributionSample />}>contribution</Key>
-			) : null}
-			{map.mirrors.length > 0 ? (
+			{showDomains ? (
 				<>
-					<Key sample={<SphereSample color={MAP_COLORS.mirror} ghost />}>mirror in this window</Key>
-					{showCopies ? (
-						<Key sample={<LineSample color={MAP_COLORS.mirror} dash="4 3" />}>copied</Key>
+					<Key sample={<SphereSample color={MAP_COLORS.domain} />}>domain object</Key>
+					{map.domains.some((domain) => !domain.provided) ? (
+						<Key sample={<SphereSample color={MAP_COLORS.unprovided} />}>
+							inactive domain object
+						</Key>
 					) : null}
-				</>
-			) : null}
-			{showUses ? (
-				<>
-					<Key sample={<LineSample color={MAP_COLORS.use} />}>subscription</Key>
-					<Key sample={<LineSample color={MAP_COLORS.pluginUse} />}>domain → plugin</Key>
+					{map.contributions.length > 0 ? (
+						<Key sample={<ContributionSample />}>contribution</Key>
+					) : null}
+					{map.mirrors.length > 0 ? (
+						<>
+							<Key sample={<SphereSample color={MAP_COLORS.mirror} ghost />}>
+								mirror in this window
+							</Key>
+							{showCopies ? (
+								<Key sample={<LineSample color={MAP_COLORS.mirror} dash="4 3" />}>proxy</Key>
+							) : null}
+						</>
+					) : null}
+					{showEventUses ? (
+						<Key sample={<LineSample color={MAP_COLORS.event} />}>event subscription</Key>
+					) : null}
+					{showStateUses ? (
+						<Key sample={<LineSample color={MAP_COLORS.state} />}>state subscription</Key>
+					) : null}
+					{showEventUses || showStateUses ? (
+						<Key sample={<LineSample color={MAP_COLORS.pluginUse} />}>domain → plugin</Key>
+					) : null}
 				</>
 			) : null}
 			{map.points.length > 0 ? (
 				<>
 					<Key sample={<PointSample />}>extension point</Key>
-					<Key sample={<LineSample color={MAP_COLORS.point} width={1.2} />}>contributes</Key>
+					{showFeeds ? (
+						<Key sample={<LineSample color={MAP_COLORS.point} width={1.2} />}>contributes</Key>
+					) : null}
 				</>
 			) : null}
-			<Key sample={<LineSample color={MAP_COLORS.event} pulse={MAP_COLORS.event} />}>event</Key>
-			<Key sample={<LineSample color={MAP_COLORS.state} pulse={MAP_COLORS.state} />}>
-				state change
-			</Key>
+			{showDomains ? (
+				<>
+					{showEvents ? (
+						<Key sample={<LineSample color={MAP_COLORS.event} pulse={MAP_COLORS.event} />}>
+							event
+						</Key>
+					) : null}
+					{showState ? (
+						<Key sample={<LineSample color={MAP_COLORS.state} pulse={MAP_COLORS.state} />}>
+							state change
+						</Key>
+					) : null}
+				</>
+			) : null}
 		</div>
 	);
 }

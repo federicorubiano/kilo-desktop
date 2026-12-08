@@ -5,10 +5,10 @@ import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
+	KernelDaemons,
 	KernelDialogs,
 	KernelError,
 	KernelOs,
-	KernelServices,
 	type KernelLogger,
 } from "@kilo-desktop/kernel";
 import {
@@ -23,7 +23,8 @@ import {
 	NOTEBOOK_HOST_PORT,
 	NOTEBOOK_PANE_KIND,
 	NOTEBOOK_TELEMETRY_FLAG,
-	RUNTIMED_SERVICE_KEY,
+	Notebooks,
+	RUNTIMED_DAEMON_KEY,
 } from "../contracts/index.js";
 import { findRuntimedArtifact } from "../packaging/artifacts.js";
 import { NOTEBOOK_ID } from "../test/fake-host-service.js";
@@ -175,9 +176,7 @@ describe("kilo.notebook in main", () => {
 			runtimedBinaryPath: "/resources/runtimed/runtimed-nightly",
 		});
 		expect(
-			host.main.kernelSdk.domainObjects.get(KernelServices)!.getState().services[
-				RUNTIMED_SERVICE_KEY
-			],
+			host.main.kernelSdk.domainObjects.get(KernelDaemons)!.getState().daemons[RUNTIMED_DAEMON_KEY],
 		).toMatchObject({ status: "ready" });
 	});
 
@@ -195,19 +194,18 @@ describe("kilo.notebook in main", () => {
 			},
 		});
 		expect(
-			host.main.kernelSdk.domainObjects.get(KernelServices)!.getState().services[
-				RUNTIMED_SERVICE_KEY
-			]?.status,
+			host.main.kernelSdk.domainObjects.get(KernelDaemons)!.getState().daemons[RUNTIMED_DAEMON_KEY]
+				?.status,
 		).toBe("failed");
 	});
 
-	it("releases the runtime when its service stops, and starts a new one on next use", async () => {
+	it("releases the runtime when its daemon stops, and starts a new one on next use", async () => {
 		const host = await boot();
 		await host.notebooks.methods.status(undefined);
 
 		await host.main.kernelSdk.domainObjects
-			.get(KernelServices)!
-			.methods.restart({ key: RUNTIMED_SERVICE_KEY });
+			.get(KernelDaemons)!
+			.methods.restart({ key: RUNTIMED_DAEMON_KEY });
 		await host.notebooks.methods.status(undefined);
 
 		expect(host.services.disposed).toHaveBeenCalled();
@@ -593,6 +591,49 @@ describe("kilo.notebook in main", () => {
 		expect(openTelemetryRegistration.mock.lastCall?.[0]).toMatchObject({
 			socketPath: SOCKET_PATH,
 		});
+	});
+
+	it("closes telemetry, trust sessions, and runtime host in plugin stop() while domain objects are still alive", async () => {
+		let notebooksAliveOnTelemetryClose = false;
+		let notebooksAliveOnTrustClose = false;
+		const registration = {
+			updatePermission: vi.fn(async () => undefined),
+			close: vi.fn(async () => {
+				notebooksAliveOnTelemetryClose = host.main.kernelSdk.domainObjects.get(Notebooks) !== null;
+			}),
+		};
+		const trustSession = {
+			runtimeState$: { subscribe: () => ({ unsubscribe: () => undefined }) },
+			getDependencyStatus: vi.fn(async () => ({ trust: { needsApproval: false } })),
+			getRuntimeStatus: vi.fn(async () => ({ lifecycle: "Running" })),
+			approveTrust: vi.fn(async () => undefined),
+			restartKernel: vi.fn(async () => undefined),
+			syncEnvironment: vi.fn(async () => undefined),
+			close: vi.fn(async () => {
+				notebooksAliveOnTrustClose = host.main.kernelSdk.domainObjects.get(Notebooks) !== null;
+			}),
+		};
+		const host = await boot({
+			entry: {
+				openTelemetryRegistration: async () => registration,
+				openTrustSession: async () => trustSession as never,
+			},
+			allowed: true,
+			flags: { [NOTEBOOK_TELEMETRY_FLAG]: true },
+		});
+		await host.notebooks.methods.updateSettings({ trustNewNotebooks: true });
+		await host.notebooks.methods.status(undefined);
+		host.services.options().onNotebookConnected?.({ notebookId: NOTEBOOK_ID, untitled: true });
+
+		await vi.waitFor(() => expect(registration.updatePermission).toHaveBeenCalledWith(true), WAIT);
+		await vi.waitFor(() => expect(trustSession.getDependencyStatus).toHaveBeenCalled(), WAIT);
+
+		await host.main.stop();
+
+		expect(registration.close).toHaveBeenCalledOnce();
+		expect(trustSession.close).toHaveBeenCalledOnce();
+		expect(notebooksAliveOnTelemetryClose).toBe(true);
+		expect(notebooksAliveOnTrustClose).toBe(true);
 	});
 
 	it("activates without kilo.work-sessions, kilo.core and kilo.shell, warning of nothing", async () => {

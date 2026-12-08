@@ -68,8 +68,8 @@ jobs:
       VITE_BRIDGE_SENTRY_DSN: ${{ vars.VITE_BRIDGE_SENTRY_DSN }}
       VITE_LAUNCHDARKLY_CLIENT_SIDE_ID: ${{ vars.VITE_LAUNCHDARKLY_CLIENT_SIDE_ID }}
       VITE_POSTHOG_KEY: ${{ vars.VITE_POSTHOG_KEY }}
-      AZURE_KEY_VAULT_URI: ${{ secrets.AZURE_KEY_VAULT_URI }}
-      AZURE_CERT_NAME: ${{ secrets.AZURE_CERT_NAME }}
+      AZURE_KEY_VAULT_URI: ${{ vars.AZURE_KEY_VAULT_URI }}
+      AZURE_CERT_NAME: ${{ vars.AZURE_CERT_NAME }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -82,11 +82,11 @@ jobs:
         if: startsWith(matrix.target, 'windows')
         uses: ./.github/actions/setup-windows-codesign
         with:
-          client_id: ${{ secrets.AZURE_CLIENT_ID }}
-          tenant_id: ${{ secrets.AZURE_TENANT_ID }}
-          subscription_id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
-          key_vault_uri: ${{ secrets.AZURE_KEY_VAULT_URI }}
-          cert_name: ${{ secrets.AZURE_CERT_NAME }}
+          client_id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant_id: ${{ vars.AZURE_TENANT_ID }}
+          subscription_id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+          key_vault_uri: ${{ vars.AZURE_KEY_VAULT_URI }}
+          cert_name: ${{ vars.AZURE_CERT_NAME }}
       - uses: ./.github/actions/publish-with-sts
         id: packages
         with:

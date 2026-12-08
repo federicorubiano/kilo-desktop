@@ -12,7 +12,6 @@ import { WORK_SESSIONS_DEFINITIONS } from "@kilo-desktop/plugin-work-sessions/co
 
 import manifest from "../../plugin.json";
 import {
-	IMPORT_SERVICE_KEY,
 	LlamaRuntime,
 	LOCAL_AI_PROVIDER_ID,
 	LOCAL_INFERENCE_DEFINITIONS,
@@ -27,7 +26,7 @@ import {
 	ModelCatalogPoint,
 	ModelServer,
 	OPEN_SETTINGS_TOOL,
-	ROUTER_SERVICE_KEY,
+	ROUTER_DAEMON_KEY,
 } from "./index";
 
 describe("kilo.local-inference manifest", () => {
@@ -62,8 +61,8 @@ describe("kilo.local-inference manifest", () => {
 		expect(LlamaRuntime.id).toBe("kilo.local-inference/llama-runtime");
 	});
 
-	it("keeps origin's services, AI provider, settings section, deep link, flag and events", () => {
-		expect(keys("kernel/service")).toEqual([ROUTER_SERVICE_KEY, IMPORT_SERVICE_KEY]);
+	it("keeps origin's router daemon, AI provider, settings section, deep link, flag and events", () => {
+		expect(keys("kernel/daemon")).toEqual([ROUTER_DAEMON_KEY]);
 		expect(contributions("kilo.core/ai-provider")).toEqual([
 			{ id: LOCAL_MODEL_SERVER_CONTRIBUTION, aiProviderId: LOCAL_AI_PROVIDER_ID },
 		]);

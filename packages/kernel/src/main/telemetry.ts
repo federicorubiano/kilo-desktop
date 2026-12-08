@@ -17,6 +17,7 @@ import type { Kernel } from "../kernel";
  * that id). Sinks are called in parallel; one that throws is logged and the
  * others still deliver. `track` resolves once every sink has settled and
  * never rejects for a delivery problem, so telemetry can't break a caller.
+ * Each contributing plugin owns flushing its sink in its `stop()` hook.
  */
 export function provideTelemetry(core: Kernel): void {
 	const sdk = core.kernelSdk;

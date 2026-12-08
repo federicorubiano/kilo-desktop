@@ -26,7 +26,7 @@ export function actionCollaborators() {
 		throw new KernelError("NOT_FOUND", "unused");
 	};
 	const coreMain = definePlugin({
-		activate(sdk) {
+		register(sdk) {
 			sdk.domainObjects.provide(Generation, () => ({
 				initialState: {},
 				methods: {
@@ -59,7 +59,7 @@ export function actionCollaborators() {
 		},
 	});
 	const chatWeb = definePlugin({
-		activate(sdk) {
+		register(sdk) {
 			sdk.domainObjects.provide(Composer, () => ({
 				initialState: { focusedWorkSessionId: null },
 				methods: {
@@ -74,7 +74,7 @@ export function actionCollaborators() {
 	const sink = testPlugin("test.telemetry-sink", {
 		manifest: { contributes: { extensions: { "kernel/telemetry-sink": [{ id: "sink" }] } } },
 		entry: {
-			activate: (sdk) => {
+			register: (sdk) => {
 				sdk.extensions.implement(KernelTelemetrySink, "sink", {
 					deliver: (envelope) => void delivered.push(envelope),
 				});

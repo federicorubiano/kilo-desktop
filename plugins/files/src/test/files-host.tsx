@@ -9,7 +9,7 @@
 // their manifests. Panes render as kilo.work-sessions' canvas renders them,
 // from the Panes state.
 import { act, cleanup, render } from "@testing-library/react";
-import type { ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 
 import {
 	definePlugin,
@@ -26,7 +26,9 @@ import { createTestHost, createTestKernelPair, testPlugin } from "@kilo-desktop/
 import {
 	KernelProvider,
 	RenderContribution,
+	useDomainObject,
 	useDomainObjectState,
+	useExtensions,
 	useKernel,
 	type RendererKernel,
 } from "@kilo-desktop/kernel/web";
@@ -35,7 +37,14 @@ import { CHAT_DEFINITIONS, Composer } from "@kilo-desktop/plugin-chat/contracts"
 import coreManifest from "@kilo-desktop/plugin-core/plugin.json";
 import { CORE_DEFINITIONS } from "@kilo-desktop/plugin-core/contracts";
 import shellManifest from "@kilo-desktop/plugin-shell/plugin.json";
-import { Notifications, SHELL_DEFINITIONS, Theme } from "@kilo-desktop/plugin-shell/contracts";
+import {
+	Navigation,
+	Notifications,
+	SHELL_DEFINITIONS,
+	Takeover,
+	Theme,
+	type TakeoverProps,
+} from "@kilo-desktop/plugin-shell/contracts";
 import workSessionsManifest from "@kilo-desktop/plugin-work-sessions/plugin.json";
 import {
 	EMPTY_WORK_SESSION_PANES,
@@ -175,7 +184,7 @@ export async function bootFilesHost(options: FilesHostOptions = {}) {
 	};
 
 	const workSessionsMain: PluginEntry = definePlugin({
-		activate(sdk) {
+		register(sdk) {
 			workspaces = sdk.domainObjects.provide(Workspaces, () => ({
 				initialState: {
 					workspaces:
@@ -307,7 +316,7 @@ export async function bootFilesHost(options: FilesHostOptions = {}) {
 	});
 
 	const documentsMain: PluginEntry = definePlugin({
-		activate(sdk) {
+		register(sdk) {
 			provideOpenFiles(sdk);
 			const fake = options.documents ?? {};
 			sdk.domainObjects.provide(Documents, () => ({
@@ -337,7 +346,7 @@ export async function bootFilesHost(options: FilesHostOptions = {}) {
 	const telemetrySink = testPlugin("test.telemetry-sink", {
 		manifest: { contributes: { extensions: { "kernel/telemetry-sink": [{ id: "sink" }] } } },
 		entry: {
-			activate: (sdk) => {
+			register: (sdk) => {
 				sdk.extensions.implement(KernelTelemetrySink, "sink", {
 					deliver: ({ name, data }) => void tracked.push({ event: name, data }),
 				});
@@ -345,8 +354,30 @@ export async function bootFilesHost(options: FilesHostOptions = {}) {
 		},
 	});
 
+	// kilo.shell's navigation (reduced to the take-over requests Focus makes) and notifications.
 	const shellMain: PluginEntry = definePlugin({
-		activate(sdk) {
+		register(sdk) {
+			const navigation: DomainObjectProvider<typeof Navigation> = sdk.domainObjects.provide(
+				Navigation,
+				() => ({
+					initialState: { windows: {} },
+					methods: {
+						navigate: () => undefined,
+						openSettings: () => undefined,
+						goHome: () => undefined,
+						openDialog: () => undefined,
+						openTakeover: ({ takeover, input }, caller) =>
+							navigation.emit("takeover-requested", {
+								windowId: caller.windowId ?? "",
+								takeover,
+								...(input === undefined ? {} : { input }),
+							}),
+						closeTakeover: (_input, caller) =>
+							navigation.emit("takeover-close-requested", { windowId: caller.windowId ?? "" }),
+						reportLocation: () => undefined,
+					},
+				}),
+			);
 			sdk.domainObjects.provide(Notifications, () => ({
 				initialState: { notices: {} },
 				methods: {
@@ -361,7 +392,7 @@ export async function bootFilesHost(options: FilesHostOptions = {}) {
 	});
 
 	const shellWeb: PluginEntry = definePlugin({
-		activate(sdk) {
+		register(sdk) {
 			if (options.theme) {
 				const initialTheme = options.theme;
 				theme = sdk.domainObjects.provide(Theme, () => ({
@@ -373,7 +404,7 @@ export async function bootFilesHost(options: FilesHostOptions = {}) {
 	});
 
 	const workSessionsWeb: PluginEntry = definePlugin({
-		activate(sdk) {
+		register(sdk) {
 			sdk.domainObjects.provide(WorkSessionsWindow, () => ({
 				initialState: {
 					focus: null,
@@ -401,7 +432,7 @@ export async function bootFilesHost(options: FilesHostOptions = {}) {
 
 	const insertMention = options.insertMention;
 	const chatWeb: PluginEntry = definePlugin({
-		activate(sdk) {
+		register(sdk) {
 			if (!insertMention) return;
 			sdk.domainObjects.provide(Composer, () => ({
 				initialState: { focusedWorkSessionId: null },
@@ -451,7 +482,10 @@ export async function bootFilesHost(options: FilesHostOptions = {}) {
 
 	const wrap = (element: ReactNode, kernel: RendererKernel = renderer) => (
 		<KernelProvider kernel={kernel}>
-			<TooltipProvider>{element}</TooltipProvider>
+			<TooltipProvider>
+				{element}
+				{kernel === renderer ? <TestTakeoverHost /> : null}
+			</TooltipProvider>
 			{kernel === renderer ? <Toaster /> : null}
 		</KernelProvider>
 	);
@@ -567,4 +601,31 @@ export function PaneHost({ host, paneId }: { readonly host: FilesHost; readonly 
 export function filesPaneKind(host: FilesHost): PaneImplementation {
 	return host.renderer.extensions.list(PaneKind).find((kind) => kind.key === FILES_PANE_KIND)!
 		.implementation as PaneImplementation;
+}
+
+/** kilo.shell's take-over layer, reduced: shows the take-over Navigation asks this window for. */
+function TestTakeoverHost() {
+	const navigation = useDomainObject(Navigation);
+	const takeovers = useExtensions(Takeover);
+	const [shown, setShown] = useState<{ key: string; input: unknown } | null>(null);
+	useEffect(() => {
+		if (!navigation) return;
+		const stops = [
+			navigation.on("takeover-requested", ({ takeover, input }) =>
+				setShown({ key: takeover, input }),
+			),
+			navigation.on("takeover-close-requested", () => setShown(null)),
+		];
+		return () => {
+			for (const stop of stops) stop();
+		};
+	}, [navigation]);
+	const contribution = shown ? takeovers.find(({ key }) => key === shown.key) : undefined;
+	if (!shown || !contribution) return null;
+	const props: TakeoverProps = { close: () => setShown(null), input: shown.input };
+	return (
+		<div data-qa-id="shell-takeover" className="fixed inset-0 z-[45] flex flex-col">
+			<RenderContribution contribution={contribution} props={props} />
+		</div>
+	);
 }

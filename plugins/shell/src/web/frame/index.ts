@@ -14,7 +14,7 @@ import { connectWindowNavigation, routeDeepLinks, routerGo } from "./navigation"
 import { createShellRouter } from "./router";
 import { ShellRoot } from "./ShellRoot";
 import { startThemeRuntime } from "./theme-runtime";
-import { createShellUiState } from "./ui-state";
+import { createShellUiState, type ShellUiState } from "./ui-state";
 
 /**
  * The frame area. Every window gets the theme runtime (`kilo.shell/theme`) and
@@ -54,6 +54,7 @@ export function activateFrame(sdk: PluginSdk): DomainObjectContext<typeof ShellW
 
 	if (!router || !ui || !go) return windowCtx;
 
+	publishTakeoverShown(sdk, ui);
 	sdk.extensions.implement(KernelRoot, "frame", function ShellFrame() {
 		return createElement(ShellRoot, { router, ui });
 	});
@@ -68,4 +69,16 @@ export function activateFrame(sdk: PluginSdk): DomainObjectContext<typeof ShellW
 		ui.setShortcutsOpen(!ui.isShortcutsOpen()),
 	);
 	return windowCtx;
+}
+
+/** Keeps `kilo.shell/takeoverShown` true while a take-over covers this window. */
+function publishTakeoverShown(sdk: PluginSdk, ui: ShellUiState): void {
+	let shown = false;
+	const publish = () => {
+		const next = ui.takeover() !== null;
+		if (next === shown) return;
+		shown = next;
+		sdk.context.set("takeoverShown", next);
+	};
+	sdk.onDispose(ui.subscribe(publish));
 }

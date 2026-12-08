@@ -1,12 +1,15 @@
 import { describe, expect, it, vi } from "vitest";
+import { z } from "zod";
 
 import {
+	KernelDaemon,
 	KernelDataCollection,
 	KernelTelemetry,
 	KernelTelemetrySink,
 	type TelemetryEnvelope,
 	type TelemetrySink,
 } from "../builtins";
+import { defineDomainObject } from "../domain-object";
 import type { PluginRegistration } from "../plugin";
 import { testPlugin } from "../test-fixtures";
 import { createTestHost, createTestKernelPair } from "../testing";
@@ -16,7 +19,7 @@ import { createMainKernel } from "./main-kernel";
 function sinkPlugin(id: string, sink: TelemetrySink): PluginRegistration {
 	return testPlugin(id, {
 		manifest: { contributes: { extensions: { "kernel/telemetry-sink": [{ id: "sink" }] } } },
-		entry: { activate: (sdk) => void sdk.extensions.implement(KernelTelemetrySink, "sink", sink) },
+		entry: { register: (sdk) => void sdk.extensions.implement(KernelTelemetrySink, "sink", sink) },
 	});
 }
 
@@ -32,7 +35,7 @@ function sender(id: string, events: Record<string, string>): PluginRegistration 
 				},
 			},
 		},
-		entry: { activate: () => {} },
+		entry: { register: () => {} },
 	});
 }
 
@@ -166,5 +169,87 @@ describe("kernel/telemetry", () => {
 			.methods.track({ event: "board-opened" });
 
 		expect(delivered.map((envelope) => envelope.key)).toEqual(["acme.board/board-opened"]);
+	});
+});
+
+describe("telemetry delivery during quit", () => {
+	it("delivers events from service stops and dependent plugin stops before the sink plugin stops", async () => {
+		const order: string[] = [];
+		const SinkAnchor = defineDomainObject({
+			id: "acme.sink/anchor",
+			home: "main",
+			state: z.object({}),
+		});
+		const kernel = await boot([
+			testPlugin("acme.board", {
+				manifest: {
+					requires: { "acme.sink/anchor": "optional" },
+					contributes: {
+						extensions: {
+							"kernel/telemetry-event": [
+								{ id: "daemon-closed", name: "Daemon Closed" },
+								{ id: "board-closed", name: "Board Closed" },
+							],
+							"kernel/daemon": [{ id: "sync", title: "Sync", startOn: "activation" }],
+						},
+					},
+				},
+				entry: {
+					register: (sdk) =>
+						void sdk.extensions.implement(KernelDaemon, "sync", {
+							start: () => {},
+							stop: async () => {
+								await sdk.domainObjects
+									.get(KernelTelemetry)
+									?.methods.track({ event: "daemon-closed" });
+								order.push("daemon stopped");
+							},
+						}),
+					stop: async () => {
+						await kernel
+							.sdkFor("acme.board")
+							.domainObjects.get(KernelTelemetry)
+							?.methods.track({ event: "board-closed" });
+						order.push("board stopped");
+					},
+				},
+			}),
+			testPlugin("acme.sink", {
+				manifest: {
+					domainObjects: [{ id: "anchor", home: "main" }],
+					contributes: { extensions: { "kernel/telemetry-sink": [{ id: "sink" }] } },
+				},
+				definitions: { domainObjects: [SinkAnchor] },
+				entry: {
+					register: (sdk) =>
+						void sdk.extensions.implement(KernelTelemetrySink, "sink", {
+							deliver: (envelope) => void order.push(`delivered ${envelope.name}`),
+						}),
+					stop: async () => void order.push("sink flushed"),
+				},
+			}),
+		]);
+		await kernel.windowShown();
+
+		await kernel.stop();
+
+		expect(order).toEqual([
+			"delivered Daemon Closed",
+			"daemon stopped",
+			"delivered Board Closed",
+			"board stopped",
+			"sink flushed",
+		]);
+	});
+
+	it("does not call a bespoke flush method on a telemetry sink", async () => {
+		const legacyFlush = vi.fn(async () => {});
+		const kernel = await boot([
+			sinkPlugin("acme.sink", { deliver: () => {}, flush: legacyFlush } as TelemetrySink),
+		]);
+
+		await kernel.stop();
+
+		expect(legacyFlush).not.toHaveBeenCalled();
 	});
 });

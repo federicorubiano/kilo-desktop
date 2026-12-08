@@ -2,9 +2,9 @@ import path from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import { KernelServices } from "@kilo-desktop/kernel";
+import { KernelDaemons } from "@kilo-desktop/kernel";
 
-import { BRIDGE_SERVICE_KEY, ENVIRONMENTS_SETTINGS_SECTION } from "../contracts/index";
+import { BRIDGE_DAEMON_KEY, ENVIRONMENTS_SETTINGS_SECTION } from "../contracts/index";
 import {
 	BLOCKED_POLICY_ID,
 	blockedByPolicy,
@@ -45,7 +45,7 @@ describe("kilo.environments in main", () => {
 		expect(bridges[0]!.calls.map((call) => call.method)).toEqual(["list"]);
 		expect(bridges[0]!.starts).toBe(1);
 		expect(
-			main.kernelSdk.domainObjects.get(KernelServices)!.getState().services[BRIDGE_SERVICE_KEY]
+			main.kernelSdk.domainObjects.get(KernelDaemons)!.getState().daemons[BRIDGE_DAEMON_KEY]
 				?.status,
 		).toBe("ready");
 	});
@@ -202,7 +202,7 @@ describe("kilo.environments in main", () => {
 		expect(openSettings).toHaveBeenCalledWith(ENVIRONMENTS_SETTINGS_SECTION);
 	});
 
-	it("asks before conda-family commands in every chat, and hides its tools while unavailable", async () => {
+	it("asks before conda-family commands in every chat, keeps the agent from repeating the policy card, and hides its tools while unavailable", async () => {
 		const ready = await boot();
 		const config = await ready.chatConfig();
 		expect(config.disableTools).toBeUndefined();
@@ -211,6 +211,15 @@ describe("kilo.environments in main", () => {
 			pattern: "*conda install*",
 			action: "ask",
 		});
+
+		expect(config.instructions).toEqual([
+			expect.stringMatching(
+				/POLICY_BLOCKED, NOT_SIGNED_IN or CHANNEL_ACCESS_DENIED.*`policyNote: true`.*already shows the person a card/s,
+			),
+		]);
+		expect(config.instructions?.[0]).toMatch(/Do not repeat those details or the channel/);
+		expect(config.instructions?.[0]).toMatch(/one short sentence with the next step/);
+		expect(config.instructions?.[0]).toMatch(/never retry from another channel, pip or a URL/);
 
 		const disabled = await boot({ flag: false });
 		const hidden = await disabled.chatConfig();

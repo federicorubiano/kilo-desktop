@@ -9,6 +9,8 @@ import { activateList } from "./list";
 import { activateNotifications } from "./notifications";
 import { activatePanes } from "./panes";
 import { activateResourceActions } from "./resource-actions";
+import { activateSaved } from "./saved";
+import { activateSessionCleanupSettings } from "./session-cleanup";
 import { activateViews } from "./views";
 import { activateWindow } from "./window";
 import { activateWorkspaces } from "./workspaces";
@@ -19,7 +21,7 @@ import { activateWorkspaces } from "./workspaces";
  * `kilo.work-sessions/window`, which every other area reads.
  */
 export const workSessionsWebEntry = definePlugin({
-	activate(sdk) {
+	register(sdk) {
 		const windowCtx = activateWindow(sdk);
 		const windowSdk = windowCtx
 			? { ...sdk, domainObjects: { ...sdk.domainObjects, ...windowCtx.domainObjects } }
@@ -28,10 +30,12 @@ export const workSessionsWebEntry = definePlugin({
 		activatePanes(windowSdk);
 		activateLayouts(sdk);
 		activateViews(sdk);
+		activateSaved(sdk);
 		activateAttention(windowSdk);
 		activateList(windowSdk);
 		activateHome(sdk);
 		activateNotifications(windowSdk);
+		activateSessionCleanupSettings(sdk);
 		activateAppNavigation(sdk);
 		activateWorkspaces(windowSdk);
 		activateResourceActions(sdk);

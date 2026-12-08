@@ -53,7 +53,7 @@ async function bootSupport(options: BootOptions = {}) {
 	let notices: () => Record<string, Notice> = () => ({});
 
 	const coreMain: PluginEntry = definePlugin({
-		activate(sdk) {
+		register(sdk) {
 			const server: DomainObjectProvider<typeof KiloServer> = sdk.domainObjects.provide(
 				KiloServer,
 				() => ({
@@ -72,7 +72,7 @@ async function bootSupport(options: BootOptions = {}) {
 		},
 	});
 	const shellMain: PluginEntry = definePlugin({
-		activate(sdk) {
+		register(sdk) {
 			if (options.withoutNotifications) return;
 			const notifications: DomainObjectProvider<typeof Notifications> = sdk.domainObjects.provide(
 				Notifications,
@@ -114,7 +114,7 @@ async function bootSupport(options: BootOptions = {}) {
 				manifest: shellManifest,
 				definitions: SHELL_DEFINITIONS,
 				main: shellMain,
-				web: definePlugin({ activate: activateSupport }),
+				web: definePlugin({ register: activateSupport }),
 			},
 		],
 		{ host: { desktop: true } },

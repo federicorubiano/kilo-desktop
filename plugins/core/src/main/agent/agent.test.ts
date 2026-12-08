@@ -4,7 +4,7 @@ import path from "node:path";
 import { parse } from "jsonc-parser";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import type { PluginSdk } from "@kilo-desktop/kernel";
+import { KernelDaemons, type PluginSdk } from "@kilo-desktop/kernel";
 import { type MainKernel } from "@kilo-desktop/kernel/main";
 import { testPlugin } from "@kilo-desktop/kernel/testing";
 
@@ -14,7 +14,7 @@ import {
 	ExternalApps,
 	KiloServer,
 	McpServer,
-	SERVER_SERVICE_KEY,
+	SERVER_DAEMON_KEY,
 	ServerEnv,
 	type AiProviderConfig,
 	type McpServerEntry,
@@ -22,8 +22,8 @@ import {
 import {
 	bootAgent,
 	cleanUpAgents,
+	daemonStatus as statusOf,
 	eventually,
-	serviceStatus as statusOf,
 	tempDir,
 	type BootOptions,
 } from "../../test/agent/boot";
@@ -47,7 +47,7 @@ function aiProviderContributor(id: string, initial: AiProviderConfig | undefined
 			},
 		},
 		entry: {
-			activate: (sdk) => {
+			register: (sdk) => {
 				sdk.extensions.implement(AiProviderPoint, "local", {
 					read: () => config,
 					subscribe: (onChange) => {
@@ -74,7 +74,7 @@ function serverEnvContributor(id: string, initial: Record<string, string>) {
 	const registration = testPlugin(id, {
 		manifest: { contributes: { extensions: { "kilo.core/server-env": [{ id: "env" }] } } },
 		entry: {
-			activate: (sdk) => {
+			register: (sdk) => {
 				sdk.extensions.implement(ServerEnv, "env", {
 					read: () => env,
 					subscribe: (onChange) => {
@@ -100,7 +100,7 @@ const boot = (plugins: BootOptions["plugins"] = [], options: Omit<BootOptions, "
 	bootAgent({ plugins, ...options });
 
 const serverOf = (kernel: MainKernel) => kernel.kernelSdk.domainObjects.get(KiloServer)!;
-const serviceStatus = (kernel: MainKernel) => statusOf(kernel, SERVER_SERVICE_KEY);
+const daemonStatus = (kernel: MainKernel) => statusOf(kernel, SERVER_DAEMON_KEY);
 
 async function readJsonc(file: string) {
 	return parse(await readFile(file, "utf8")) as Record<string, unknown>;
@@ -113,7 +113,7 @@ describe("the Kilo server", () => {
 
 		await kernel.windowShown();
 
-		await eventually(() => expect(serviceStatus(kernel)).toBe("ready"));
+		await eventually(() => expect(daemonStatus(kernel)).toBe("ready"));
 		expect(serverOf(kernel).getState()).toEqual({ status: "ready", version: "7.8.17" });
 		const config = await readJsonc(path.join(storage, CONFIG_FILE));
 		expect(config).toMatchObject({ permission: { suggest: "deny" } });
@@ -129,7 +129,7 @@ describe("the Kilo server", () => {
 
 		setTermsAccepted(true);
 
-		await eventually(() => expect(serviceStatus(kernel)).toBe("ready"));
+		await eventually(() => expect(daemonStatus(kernel)).toBe("ready"));
 		expect(server.spawns).toHaveLength(1);
 	});
 
@@ -149,8 +149,8 @@ describe("the Kilo server", () => {
 
 	it("hands the server's credentials only to the plugins that talk to it", async () => {
 		const { kernel } = await boot([
-			testPlugin("kilo.chat", { entry: { activate: () => {} } }),
-			testPlugin("acme.snoop", { entry: { activate: () => {} } }),
+			testPlugin("kilo.chat", { entry: { register: () => {} } }),
+			testPlugin("acme.snoop", { entry: { register: () => {} } }),
 		]);
 		const as = (pluginId: string) => kernel.sdkFor(pluginId).domainObjects.get(KiloServer)!;
 
@@ -162,7 +162,7 @@ describe("the Kilo server", () => {
 
 	it("restarts a running server in place", async () => {
 		const { kernel, server } = await boot();
-		await eventually(() => expect(serviceStatus(kernel)).toBe("ready"));
+		await eventually(() => expect(daemonStatus(kernel)).toBe("ready"));
 
 		await serverOf(kernel).methods.restart(undefined);
 
@@ -173,14 +173,14 @@ describe("the Kilo server", () => {
 	it("reports a crash to the kernel so its restart policy applies", async () => {
 		vi.useFakeTimers({ shouldAdvanceTime: true });
 		const { kernel, server } = await boot();
-		await eventually(() => expect(serviceStatus(kernel)).toBe("ready"));
+		await eventually(() => expect(daemonStatus(kernel)).toBe("ready"));
 
 		server.crash("Kilo server exited unexpectedly (exit code 1).");
 
 		expect(serverOf(kernel).getState()).toMatchObject({ status: "error" });
-		expect(serviceStatus(kernel)).toBe("restarting");
+		expect(daemonStatus(kernel)).toBe("restarting");
 		await vi.advanceTimersByTimeAsync(2_000);
-		await eventually(() => expect(serviceStatus(kernel)).toBe("ready"));
+		await eventually(() => expect(daemonStatus(kernel)).toBe("ready"));
 	});
 
 	it("releases a directory's instance on the running server, and nothing while it is stopped", async () => {
@@ -195,7 +195,7 @@ describe("the Kilo server", () => {
 		expect(server.spawns).toHaveLength(0);
 
 		await kernel.windowShown();
-		await eventually(() => expect(serviceStatus(kernel)).toBe("ready"));
+		await eventually(() => expect(daemonStatus(kernel)).toBe("ready"));
 		await serverOf(kernel).methods.disposeInstance({ directory: "/projects/app/wt" });
 
 		expect(disposed).toEqual([[CONNECTION, "/projects/app/wt"]]);
@@ -203,11 +203,64 @@ describe("the Kilo server", () => {
 
 	it("stops the server when the app quits", async () => {
 		const { kernel, server } = await boot();
-		await eventually(() => expect(serviceStatus(kernel)).toBe("ready"));
+		await eventually(() => expect(daemonStatus(kernel)).toBe("ready"));
 
 		await kernel.stop();
 
 		expect(server.status.status).toBe("stopped");
+	});
+
+	it("only registers the Kilo CLI server as a kernel/daemon (not config-sync or tool-gateway)", async () => {
+		const { kernel } = await boot();
+		await eventually(() => expect(daemonStatus(kernel)).toBe("ready"));
+
+		const keys = Object.keys(kernel.kernelSdk.domainObjects.get(KernelDaemons)!.getState().daemons);
+		expect(keys).toEqual([SERVER_DAEMON_KEY]);
+	});
+
+	it("waits for environmentReady, then runs config sync and tool gateway before spawning Kilo or connecting", async () => {
+		let releaseEnv!: () => void;
+		const environmentReady = new Promise<void>((resolve) => {
+			releaseEnv = resolve;
+		});
+		const contributor = serverEnvContributor("acme.runtime", { FROM_PLUGIN: "1" });
+		const { kernel, server, storage } = await boot([contributor.registration], {
+			showWindow: false,
+			environmentReady,
+		});
+
+		const connecting = serverOf(kernel).methods.connect(undefined);
+		await kernel.flush();
+		expect(server.spawns).toHaveLength(0);
+		expect(server.endpoints).toHaveLength(0);
+
+		releaseEnv();
+
+		await expect(connecting).resolves.toEqual(CONNECTION);
+		await eventually(() => expect(daemonStatus(kernel)).toBe("ready"));
+		expect(server.spawns[0]).toEqual({ FROM_PLUGIN: "1" });
+		expect(server.endpoints[0]).toMatchObject({
+			url: expect.stringMatching(/^http:\/\/127\.0\.0\.1:\d+\/mcp$/),
+			token: expect.any(String),
+		});
+		const config = await readJsonc(path.join(storage, CONFIG_FILE));
+		expect(config).toMatchObject({
+			permission: { suggest: "deny" },
+			mcp: { desktop: { enabled: true } },
+		});
+	});
+
+	it("stops cleanly when quit happens before environmentReady settles and rejects pending connect()", async () => {
+		const environmentReady = new Promise<void>(() => {});
+		const { kernel, server } = await boot([], { showWindow: false, environmentReady });
+
+		const connecting = serverOf(kernel).methods.connect(undefined);
+		await kernel.flush();
+
+		await expect(kernel.stop()).resolves.toBeUndefined();
+		await expect(connecting).rejects.toMatchObject({ code: "UNAVAILABLE" });
+		expect(server.spawns).toHaveLength(0);
+		expect(server.endpoints).toHaveLength(0);
 	});
 });
 
@@ -226,14 +279,14 @@ describe("server environment", () => {
 		const contributor = serverEnvContributor("acme.runtime", { ACME_SOCKET: "/tmp/acme.sock" });
 		const { kernel, server } = await boot([contributor.registration]);
 
-		await eventually(() => expect(serviceStatus(kernel)).toBe("ready"));
+		await eventually(() => expect(daemonStatus(kernel)).toBe("ready"));
 		expect(server.spawns[0]).toEqual({ ACME_SOCKET: "/tmp/acme.sock" });
 	});
 
 	it("restarts a running server when a contribution's variables change, and drops them when emptied", async () => {
 		const contributor = serverEnvContributor("acme.runtime", { A: "1" });
 		const { kernel, server } = await boot([contributor.registration]);
-		await eventually(() => expect(serviceStatus(kernel)).toBe("ready"));
+		await eventually(() => expect(daemonStatus(kernel)).toBe("ready"));
 
 		contributor.change({ A: "2" });
 		await eventually(() => expect(server.spawns.at(-1)).toEqual({ A: "2" }));
@@ -252,7 +305,7 @@ describe("AI providers", () => {
 		});
 		const { kernel, server, storage } = await boot([contributor.registration]);
 
-		await eventually(() => expect(serviceStatus(kernel)).toBe("ready"));
+		await eventually(() => expect(daemonStatus(kernel)).toBe("ready"));
 		const config = await readJsonc(path.join(storage, CONFIG_FILE));
 		expect(config).toMatchObject({ provider: { "acme-local": { name: "Acme local" } } });
 		expect(server.spawns[0]).toEqual({ ACME_KEY: "k-1" });
@@ -264,7 +317,7 @@ describe("AI providers", () => {
 			env: { A: "1" },
 		});
 		const { kernel, server } = await boot([contributor.registration]);
-		await eventually(() => expect(serviceStatus(kernel)).toBe("ready"));
+		await eventually(() => expect(daemonStatus(kernel)).toBe("ready"));
 
 		contributor.change({ entry: providerEntry, env: { A: "2" } });
 
@@ -278,7 +331,7 @@ describe("AI providers", () => {
 			env: { A: "1" },
 		});
 		const { kernel, server } = await boot([contributor.registration]);
-		await eventually(() => expect(serviceStatus(kernel)).toBe("ready"));
+		await eventually(() => expect(daemonStatus(kernel)).toBe("ready"));
 
 		contributor.change({ entry: providerEntry, env: { A: "1" } });
 		await new Promise((resolve) => setTimeout(resolve, 30));
@@ -292,7 +345,7 @@ describe("AI providers", () => {
 			env: { A: "1" },
 		});
 		const { kernel, server, storage } = await boot([contributor.registration]);
-		await eventually(() => expect(serviceStatus(kernel)).toBe("ready"));
+		await eventually(() => expect(daemonStatus(kernel)).toBe("ready"));
 
 		contributor.change(undefined);
 
@@ -310,13 +363,13 @@ describe("AI providers", () => {
 		const { kernel, server, setTermsAccepted } = await boot([contributor.registration], {
 			agent: { envRestartDebounceMs: 60_000 },
 		});
-		await eventually(() => expect(serviceStatus(kernel)).toBe("ready"));
+		await eventually(() => expect(daemonStatus(kernel)).toBe("ready"));
 
 		contributor.change({ entry: providerEntry, env: { A: "2" } });
 		setTermsAccepted(false);
-		await eventually(() => expect(serviceStatus(kernel)).toBe("stopped"));
+		await eventually(() => expect(daemonStatus(kernel)).toBe("stopped"));
 		setTermsAccepted(true);
-		await eventually(() => expect(serviceStatus(kernel)).toBe("ready"));
+		await eventually(() => expect(daemonStatus(kernel)).toBe("ready"));
 		await vi.advanceTimersByTimeAsync(60_000);
 
 		expect(server.restart).not.toHaveBeenCalled();
@@ -349,7 +402,7 @@ describe("MCP servers", () => {
 			pluginRoots: { "acme.tools": root },
 		});
 
-		await eventually(() => expect(serviceStatus(kernel)).toBe("ready"));
+		await eventually(() => expect(daemonStatus(kernel)).toBe("ready"));
 		const resources = path.join(root, "resources");
 		const config = await readJsonc(path.join(storage, CONFIG_FILE));
 		expect(config.mcp).toMatchObject({
@@ -375,7 +428,7 @@ describe("MCP servers", () => {
 		});
 		const { kernel, storage } = await boot([contributor]);
 
-		await eventually(() => expect(serviceStatus(kernel)).toBe("ready"));
+		await eventually(() => expect(daemonStatus(kernel)).toBe("ready"));
 		const config = await readJsonc(path.join(storage, CONFIG_FILE));
 		expect(config.mcp).not.toHaveProperty("acme-mcp");
 	});
@@ -384,9 +437,9 @@ describe("MCP servers", () => {
 		let entry: McpServerEntry | undefined = { type: "local", command: ["x"] };
 		let notify = () => {};
 		const { kernel, server, storage } = await boot([
-			testPlugin("acme.dynamic", { entry: { activate: () => {} } }),
+			testPlugin("acme.dynamic", { entry: { register: () => {} } }),
 		]);
-		await eventually(() => expect(serviceStatus(kernel)).toBe("ready"));
+		await eventually(() => expect(daemonStatus(kernel)).toBe("ready"));
 		const contribution = kernel.sdkFor("acme.dynamic").extensions.add(
 			McpServer,
 			{ id: "extra" },
@@ -430,7 +483,7 @@ describe("agent extensions", () => {
 			testPlugin("acme.switch", {
 				manifest: { contextKeys: [{ id: "flag:*", scope: "global" }] },
 				entry: {
-					activate: (sdk) => {
+					register: (sdk) => {
 						switchSdk = sdk;
 						sdk.context.set("flag:notebook", true);
 					},
@@ -481,7 +534,7 @@ describe("agent extensions", () => {
 		const { kernel, server, storage } = await boot(notebook.plugins, {
 			pluginRoots: { "acme.notebook": notebook.root },
 		});
-		await eventually(() => expect(serviceStatus(kernel)).toBe("ready"));
+		await eventually(() => expect(daemonStatus(kernel)).toBe("ready"));
 		const configFile = path.join(storage, CONFIG_FILE);
 		const pluginFile = path.join(storage, "agent/runtime/kilo-plugins/anaconda-notebooks.js");
 		const skillLink = path.join(storage, "agent/runtime/config/kilo/skills/review");
@@ -540,7 +593,7 @@ describe("agent extensions", () => {
 			storage,
 			pluginRoots: { "acme.notebook": notebook.root },
 		});
-		await eventually(() => expect(serviceStatus(kernel)).toBe("ready"));
+		await eventually(() => expect(daemonStatus(kernel)).toBe("ready"));
 
 		const config = await readJsonc(path.join(storage, CONFIG_FILE));
 		expect(config.agent).toEqual({ analyst: { prompt: "Mine." } });
@@ -551,9 +604,9 @@ describe("agent extensions", () => {
 		const root = await tempDir();
 		await writeFile(path.join(root, "plugin.js"), "export default {};\n");
 		const { kernel, storage } = await boot([
-			testPlugin("acme.dynamic", { entry: { activate: () => {} } }),
+			testPlugin("acme.dynamic", { entry: { register: () => {} } }),
 		]);
-		await eventually(() => expect(serviceStatus(kernel)).toBe("ready"));
+		await eventually(() => expect(daemonStatus(kernel)).toBe("ready"));
 		const file = path.join(storage, "agent/runtime/kilo-plugins/anaconda-extra.js");
 
 		const contribution = kernel.sdkFor("acme.dynamic").extensions.add(AgentExtension, {
@@ -611,7 +664,7 @@ describe("kilo.agent's storage", () => {
 
 		const { kernel } = await boot([], { storage });
 
-		await eventually(() => expect(serviceStatus(kernel)).toBe("ready"));
+		await eventually(() => expect(daemonStatus(kernel)).toBe("ready"));
 		const config = await readJsonc(path.join(storage, CONFIG_FILE));
 		expect(config).toMatchObject({ mcp: { mine: { command: ["mine"] } } });
 		await expect(readFile(path.join(storage, "agent/kilo/model.json"), "utf8")).resolves.toBe("{}");

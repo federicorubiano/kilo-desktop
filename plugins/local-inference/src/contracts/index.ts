@@ -77,11 +77,8 @@ export const LOCAL_MODEL_SERVER_SETTINGS_SECTION = "local-model-server";
 /** The flag that shows the model catalog (origin's; off by default). */
 export const MODEL_CATALOG_FLAG = "local-model-catalog";
 
-/** The kernel service that owns the llama.cpp router and the proxy. */
-export const ROUTER_SERVICE_KEY = "kilo.local-inference/router";
-
-/** The kernel task that imports Anaconda Desktop's models once. */
-export const IMPORT_SERVICE_KEY = "kilo.local-inference/import";
+/** The kernel daemon that owns the llama.cpp router and the proxy. */
+export const ROUTER_DAEMON_KEY = "kilo.local-inference/router";
 
 /** Origin's agent tool (`desktop_local_inference_settings_open`): opens the settings section. */
 export const OPEN_SETTINGS_TOOL = "settings.open";

@@ -793,7 +793,7 @@ describe("workspace telemetry", () => {
 		const sink = testPlugin("test.sink", {
 			manifest: { contributes: { extensions: { "kernel/telemetry-sink": [{ id: "sink" }] } } },
 			entry: {
-				activate: (sdk) => {
+				register: (sdk) => {
 					sdk.extensions.implement(KernelTelemetrySink, "sink", {
 						deliver: (envelope) => void delivered.push(envelope),
 					});
@@ -835,7 +835,7 @@ describe("the hasVcs key", () => {
 				contributes: { extensions: { "kilo.work-sessions/vcs": [{ id: "fake" }] } },
 			},
 			entry: {
-				activate: (sdk) => {
+				register: (sdk) => {
 					providerSdk = sdk;
 				},
 			},

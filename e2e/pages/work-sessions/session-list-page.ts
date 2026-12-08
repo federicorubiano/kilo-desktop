@@ -70,6 +70,12 @@ export class SessionListPage {
 	private readonly bulkRestore = () => getLocatorByTestId(SESSION_LIST.bulkRestoreTestId);
 	private readonly bulkArchive = () => getLocatorByTestId(SESSION_LIST.bulkArchiveTestId);
 	private readonly breadcrumb = () => getLocatorByTestId(SESSION_LIST.breadcrumbTestId);
+	private readonly bulkDelete = () => getLocatorByTestId(SESSION_LIST.bulkDeleteTestId);
+	private readonly bulkDeleteDialog = () => getLocatorByTestId(SESSION_LIST.bulkDeleteDialogTestId);
+	private readonly bulkDeleteCancel = () => getLocatorByTestId(SESSION_LIST.bulkDeleteCancelTestId);
+	private readonly menuRestore = () => getLocatorByTestId(SESSION_LIST.menuRestoreTestId);
+	private readonly selectionHint = () => getLocatorByTestId(SESSION_LIST.selectionHintTestId);
+	private readonly emptyArea = () => this.inbox().getByTestId(SESSION_LIST.emptyAreaTestId);
 
 	// --- Steps and assertions ---
 
@@ -390,6 +396,20 @@ export class SessionListPage {
 	}
 
 	/**
+	 * Neither the row menu nor the selection's menu is open. Hidden checks pass
+	 * at once, so callers first wait on something the gesture settles.
+	 */
+	async verifyNoListMenuOpen(): Promise<void> {
+		await this.verifyRowMenuClosed();
+		await expectElementToBeHidden(this.bulkArchive(), {
+			message: "The selection menu's Archive should not be showing",
+		});
+		await expectElementToBeHidden(this.bulkDelete(), {
+			message: "The selection menu's Delete should not be showing",
+		});
+	}
+
+	/**
 	 * Deletes the session wherever it sits. `delete` is for an archived one and
 	 * reads the Archived toggle, which is absent while nothing is archived —
 	 * this checks for the shelf before expanding it, so it suits teardown that
@@ -424,6 +444,65 @@ export class SessionListPage {
 		await click(this.menuArchive());
 		await expectElementToBeHidden(this.activeRow(title), {
 			message: "An archived session should leave the active list",
+		});
+	}
+
+	/** Asks to delete the whole selection from its menu, leaving the dialog open. */
+	async openBulkDelete(): Promise<void> {
+		await click(this.bulkDelete());
+		await expectElementToBeVisible(
+			this.bulkDeleteDialog(),
+			"Deleting a selection should ask first",
+		);
+	}
+
+	/** Cancel on the selection's delete dialog: the sessions all stay. */
+	async cancelBulkDelete(): Promise<void> {
+		await click(this.bulkDeleteCancel());
+		await expectElementToBeHidden(this.bulkDeleteDialog(), {
+			message: "Cancel should close the selection's delete dialog",
+		});
+	}
+
+	/**
+	 * An archived row's menu: Restore in place of Archive, and no Pin, because
+	 * an archived session cannot be pinned (`sessionRowCapabilities`).
+	 */
+	async verifyArchivedRowMenuOffersRestoreOnly(): Promise<void> {
+		await expectElementToBeVisible(
+			this.menuRestore(),
+			"An archived session's menu should offer Restore",
+		);
+		await expectElementToBeHidden(this.menuArchive(), {
+			message: "An archived session's menu should not offer Archive",
+		});
+		await expectElementToBeHidden(this.menuPin(), {
+			message: "An archived session's menu should not offer Pin",
+		});
+	}
+
+	/** Right-clicks the empty area below the rows, where no session sits. */
+	async rightClickBelowRows(): Promise<void> {
+		await click(this.emptyArea(), { button: "right" });
+	}
+
+	/**
+	 * The list is back at the top. Scroll position has no assertion in the
+	 * library, so this polls Playwright's, as the geometry assertion above
+	 * uses it: the reset runs in an effect after the new list renders.
+	 */
+	async verifyListScrolledToTop(): Promise<void> {
+		await expect
+			.poll(async () => this.inbox().evaluate((element) => element.scrollTop), {
+				message: "Changing the view should scroll the list back to the top",
+			})
+			.toBe(0);
+	}
+
+	/** The hint reads "<n> selected · Esc to clear" while a selection stands. */
+	async verifySelectionHintCount(count: number): Promise<void> {
+		await expectElementToHaveText(this.selectionHint(), new RegExp(`^${count} selected\\b`), {
+			message: `The selection hint should still name ${count} selected sessions`,
 		});
 	}
 

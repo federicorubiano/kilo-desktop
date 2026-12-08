@@ -21,7 +21,7 @@ const KERNEL_ERROR_BRAND = Symbol.for("kilo-desktop.kernel-error");
  * `detail` is local diagnostic text, such as a child process's own output. It
  * stays in this process: it is never serialized with the error, it is not
  * enumerable (so `JSON.stringify` and error-data collectors skip it), and a
- * failed service shows it on its `kernel/services` record.
+ * failed daemon shows it on its `kernel/daemons` record.
  */
 export class KernelError extends Error {
 	readonly code: KernelErrorCode;

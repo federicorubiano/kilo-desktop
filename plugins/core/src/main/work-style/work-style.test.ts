@@ -39,7 +39,7 @@ async function bootWorkStyle(options: BootOptions = {}) {
 		manifest,
 		definitions: CORE_DEFINITIONS,
 		entry: definePlugin({
-			activate(sdk) {
+			register(sdk) {
 				if (!options.withoutServer) {
 					sdk.domainObjects.provide(KiloServer, () => ({
 						initialState: { status: "ready" as const },

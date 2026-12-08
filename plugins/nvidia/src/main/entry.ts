@@ -44,7 +44,7 @@ export interface NvidiaMainOptions {
 
 export function createNvidiaMainEntry(options: NvidiaMainOptions = {}): PluginEntry {
 	return definePlugin({
-		activate(sdk) {
+		register(sdk) {
 			const host = mainHost(sdk);
 			const recipes = new RecipeStore({
 				fetch: host.net.fetch,

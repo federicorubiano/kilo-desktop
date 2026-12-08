@@ -40,7 +40,7 @@
 				{
 					"id": "diagnostics",
 					"title": "Diagnostics",
-					"description": "What's running: the kernel, plugins and services, flags, identity, any problems, and the domain model they share.",
+					"description": "What's running: the kernel, plugins and daemons, flags, identity, any problems, and the domain model they share.",
 					"category": "kilo.developer/developer",
 					"priority": 10
 				}

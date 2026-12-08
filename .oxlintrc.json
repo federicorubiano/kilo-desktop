@@ -384,7 +384,6 @@
 			{
 				"allow": {
 					"e2e/pages/chat/chat-stub-provider-page.ts": 1,
-					"packages/kernel/src/main/services.test.ts": 3,
 					"plugins/chat/src/web/runtime/first-prompt-handover.test.ts": 11,
 					"plugins/chat/src/web/runtime/history-prefetch.test.ts": 1,
 					"plugins/chat/src/web/runtime/main-prompt-queue.test.ts": 18,
@@ -537,6 +536,7 @@
 				"plugins/environments/src/web/providers/conda/EnvironmentDetail.tsx",
 				"plugins/git/src/web/branches/BranchPickerPopover.tsx",
 				"plugins/git/src/web/clone/RepositoryList.tsx",
+				"plugins/shell/src/web/ai-providers/AddProviderDialog.tsx",
 				"plugins/work-sessions/src/web/list/SessionList.tsx"
 			],
 			"rules": {

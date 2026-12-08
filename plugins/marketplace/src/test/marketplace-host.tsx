@@ -66,7 +66,7 @@ const workSessionsMain = (activeId: string | null): PluginRegistration => ({
 	manifest: workSessionsManifest,
 	definitions: WORK_SESSIONS_DEFINITIONS,
 	entry: definePlugin({
-		activate(sdk) {
+		register(sdk) {
 			sdk.domainObjects.provide(Workspaces, () => ({
 				initialState: { workspaces: [], activeId, unavailableFolderIds: [] },
 				methods: new Proxy({}, { get: () => unused }) as never,
@@ -77,7 +77,7 @@ const workSessionsMain = (activeId: string | null): PluginRegistration => ({
 
 const chatWeb = (startNewChat: NonNullable<MarketplaceHostOptions["startNewChat"]>) =>
 	definePlugin({
-		activate(sdk) {
+		register(sdk) {
 			sdk.domainObjects.provide(Composer, () => ({
 				initialState: { focusedWorkSessionId: null },
 				methods: {
@@ -106,7 +106,7 @@ export async function bootMarketplaceHost(options: MarketplaceHostOptions) {
 	const copyText = vi.fn((_text: string) => undefined);
 
 	const marketplaceMain = definePlugin({
-		activate(sdk) {
+		register(sdk) {
 			const methods = Object.fromEntries(
 				Object.entries(options.handlers).map(([name, handler]) => [
 					name,
@@ -125,7 +125,7 @@ export async function bootMarketplaceHost(options: MarketplaceHostOptions) {
 	const telemetrySink = testPlugin("test.telemetry-sink", {
 		manifest: { contributes: { extensions: { "kernel/telemetry-sink": [{ id: "sink" }] } } },
 		entry: {
-			activate: (sdk) => {
+			register: (sdk) => {
 				sdk.extensions.implement(KernelTelemetrySink, "sink", {
 					deliver: ({ name, data }) => void tracked.push({ event: name, data }),
 				});
@@ -159,7 +159,7 @@ export async function bootMarketplaceHost(options: MarketplaceHostOptions) {
 				manifest,
 				definitions: MARKETPLACE_DEFINITIONS,
 				// Always a window entry: main only takes window calls from plugins that run there.
-				entry: options.webEntry ?? definePlugin({ activate: () => {} }),
+				entry: options.webEntry ?? definePlugin({ register: () => {} }),
 			},
 		],
 	});

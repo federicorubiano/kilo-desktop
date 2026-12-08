@@ -208,11 +208,16 @@ export function layoutDomainMap(map: DomainMap): MapLayout {
 	}
 
 	const links = new Map<string, readonly [Vec3, Vec3, Vec3]>();
-	const line = (key: string, from: Vec3 | undefined, to: Vec3 | undefined) => {
-		if (from && to) links.set(key, [from, raisedMiddle(from, to), to]);
+	const line = (key: string, from: Vec3 | undefined, to: Vec3 | undefined, arcOffset = 0) => {
+		if (from && to) links.set(key, [from, raisedMiddle(from, to, arcOffset), to]);
 	};
 	for (const mirror of map.mirrors) {
 		line(mirror.key, domains.get(mirror.domainId), domains.get(mirror.key));
+	}
+	const usePairCounts = new Map<string, number>();
+	for (const use of map.uses) {
+		const pair = `${use.source}>${use.targetKey}`;
+		usePairCounts.set(pair, (usePairCounts.get(pair) ?? 0) + 1);
 	}
 	for (const use of map.uses) {
 		const fallback = plugins.get(pluginKey(use.process, use.user))?.position;
@@ -222,7 +227,9 @@ export function layoutDomainMap(map: DomainMap): MapLayout {
 				: use.targetKind === "contribution"
 					? (contributions.get(use.targetKey) ?? fallback)
 					: fallback;
-		line(use.key, domains.get(use.source), target);
+		const paired = (usePairCounts.get(`${use.source}>${use.targetKey}`) ?? 0) > 1;
+		const arcOffset = paired ? (use.signal === "event" ? 0.25 : -0.2) : 0;
+		line(use.key, domains.get(use.source), target, arcOffset);
 	}
 	for (const feed of map.feeds) {
 		line(feed.key, plugins.get(feed.from)?.position, points.get(feed.point));
@@ -231,12 +238,12 @@ export function layoutDomainMap(map: DomainMap): MapLayout {
 	return { planes, plugins, domains, contributions, points, links };
 }
 
-function raisedMiddle(from: Vec3, to: Vec3): Vec3 {
+function raisedMiddle(from: Vec3, to: Vec3, arcOffset = 0): Vec3 {
 	const middle: Vec3 = [(from[0] + to[0]) / 2, (from[1] + to[1]) / 2, (from[2] + to[2]) / 2];
 	if (Math.abs(from[1] - to[1]) > DOMAIN_LIFT * 2) {
 		// Between planes: bow outwards so lines between processes don't run through the kernel.
 		return [middle[0] * 1.25, middle[1], middle[2] * 1.25];
 	}
 	const span = Math.hypot(from[0] - to[0], from[2] - to[2]);
-	return [middle[0], Math.max(from[1], to[1]) + 0.5 + 0.12 * span, middle[2]];
+	return [middle[0], Math.max(from[1], to[1]) + 0.5 + arcOffset + 0.12 * span, middle[2]];
 }

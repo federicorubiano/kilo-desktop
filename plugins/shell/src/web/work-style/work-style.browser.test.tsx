@@ -46,7 +46,7 @@ function fakeCore(options: BootOptions) {
 	const applied: WorkStyle[] = [];
 	const failures: Error[] = [];
 	const main = definePlugin({
-		activate(sdk) {
+		register(sdk) {
 			if (options.withoutWorkStyle) return;
 			const workStyle: DomainObjectProvider<typeof KiloWorkStyle> = sdk.domainObjects.provide(
 				KiloWorkStyle,
@@ -76,7 +76,7 @@ function telemetrySink() {
 			contributes: { extensions: { "kernel/telemetry-sink": [{ id: "sink" }] } },
 		}),
 		main: definePlugin({
-			activate(sdk) {
+			register(sdk) {
 				sdk.extensions.implement(KernelTelemetrySink, "sink", {
 					deliver: ({ key, name, data }) => void delivered.push({ key, name, data }),
 				});
@@ -116,7 +116,7 @@ async function openWorkStyleStep(options: BootOptions = {}) {
 			{
 				manifest: shellManifest,
 				definitions: SHELL_DEFINITIONS,
-				web: definePlugin({ activate: activateWorkStyleStep }),
+				web: definePlugin({ register: activateWorkStyleStep }),
 			},
 			sink.plugin,
 		],
@@ -218,7 +218,7 @@ describe("work-style onboarding step", () => {
 				{
 					manifest: shellManifest,
 					definitions: SHELL_DEFINITIONS,
-					web: definePlugin({ activate: activateWorkStyleStep }),
+					web: definePlugin({ register: activateWorkStyleStep }),
 				},
 			],
 			{ host: { desktop: true } },

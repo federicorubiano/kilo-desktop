@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
 
-import { KernelError, KernelFlags, KernelOs, KernelService } from "@kilo-desktop/kernel";
+import { KernelDaemon, KernelError, KernelFlags, KernelOs } from "@kilo-desktop/kernel";
 import { SettingsSection } from "@kilo-desktop/plugin-shell/contracts";
 import { renderShell } from "@kilo-desktop/plugin-shell/testing";
 
@@ -159,7 +159,7 @@ describe("diagnostics settings", () => {
 		await page.getByRole("button", { name: "Show details for kernel" }).click();
 
 		const details = page.getByTestId("diagnostics-kernel-details");
-		await expect.element(details.getByText("kernel/service", { exact: true })).toBeVisible();
+		await expect.element(details.getByText("kernel/daemon", { exact: true })).toBeVisible();
 		await expect.element(details.getByText("kernel/app", { exact: true })).toBeVisible();
 		await expect.element(details.getByText("kernel/desktop", { exact: true })).toBeVisible();
 		await expect.element(details.getByText("Platform")).toBeVisible();
@@ -171,10 +171,10 @@ describe("diagnostics settings", () => {
 
 	it("leaves every column of a row room for its text at the settings page's width", async () => {
 		await openDiagnostics();
-		await page.getByTestId("diagnostics-tab-services").click();
+		await page.getByTestId("diagnostics-tab-daemons").click();
 
 		const rows = document.querySelectorAll<HTMLElement>(
-			'[data-qa-id^="diagnostics-kernel"], [data-qa-id^="diagnostics-service-acme"]',
+			'[data-qa-id^="diagnostics-kernel"], [data-qa-id^="diagnostics-daemon-acme"]',
 		);
 		expect(rows.length).toBeGreaterThan(0);
 		for (const row of rows) {
@@ -277,12 +277,12 @@ describe("diagnostics settings", () => {
 	});
 });
 
-describe("diagnostics settings — services and logs", () => {
-	async function withService() {
-		const service = { start: vi.fn() };
+describe("diagnostics settings — daemons and logs", () => {
+	async function withDaemon() {
+		const daemon = { start: vi.fn() };
 		const showLogs = vi.fn(() => ({ revealed: true }));
 		const { main } = await openDiagnostics();
-		main.sdkFor("acme.server").extensions.implement(KernelService, "daemon", service);
+		main.sdkFor("acme.server").extensions.implement(KernelDaemon, "daemon", daemon);
 		main.kernelSdk.domainObjects.provide(KernelOs, () => ({
 			initialState: {},
 			methods: {
@@ -292,101 +292,98 @@ describe("diagnostics settings — services and logs", () => {
 				logFilePath: () => "/logs/main.log",
 			},
 		}));
-		await page.getByTestId("diagnostics-tab-services").click();
-		const row = page.getByTestId("diagnostics-service-acme.server/daemon");
+		await page.getByTestId("diagnostics-tab-daemons").click();
+		const row = page.getByTestId("diagnostics-daemon-acme.server/daemon");
 		await expect.element(row.getByText("Agent server")).toBeVisible();
-		return { service, showLogs, row };
+		return { daemon, showLogs, row };
 	}
 
-	it("lists services, restarts one, and opens the logs", async () => {
-		const { service, showLogs, row } = await withService();
+	it("lists daemons, restarts one, and opens the logs", async () => {
+		const { daemon, showLogs, row } = await withDaemon();
 
 		await row.getByRole("button", { name: "Restart" }).click();
 		await page.getByTestId("diagnostics-open-logs").click();
 
-		await expect.poll(() => service.start.mock.calls.length).toBe(2);
+		await expect.poll(() => daemon.start.mock.calls.length).toBe(2);
 		await expect
-			.element(page.getByTestId("diagnostics-service-details-acme.server/daemon"))
+			.element(page.getByTestId("diagnostics-daemon-details-acme.server/daemon"))
 			.not.toBeInTheDocument();
 		await expect.poll(() => showLogs).toHaveBeenCalled();
 	});
 
-	it("expands a service to show how it runs", async () => {
-		await withService();
+	it("expands a daemon to show how it runs", async () => {
+		await withDaemon();
 
 		await page.getByRole("button", { name: "Show details for Agent server" }).click();
 
-		const details = page.getByTestId("diagnostics-service-details-acme.server/daemon");
+		const details = page.getByTestId("diagnostics-daemon-details-acme.server/daemon");
 		await expect.element(details.getByText("acme.server", { exact: true })).toBeVisible();
-		await expect.element(details.getByText("Daemon")).toBeVisible();
 		await expect.element(details.getByText("When its plugin activates")).toBeVisible();
 		await expect.element(details.getByText("On failure, up to 3 times")).toBeVisible();
 		await expect.element(details.getByText("0", { exact: true })).toBeVisible();
 	});
 
-	it("lists services alphabetically by title", async () => {
-		const services = contributor("acme.jobs", {
-			"kernel/service": [
-				{ id: "zip", title: "Zip archives", kind: "task", startOn: "first-use" },
-				{ id: "build", title: "Build cache", kind: "task", startOn: "first-use" },
+	it("lists daemons alphabetically by title", async () => {
+		const daemons = contributor("acme.jobs", {
+			"kernel/daemon": [
+				{ id: "zip", title: "Zip archives", startOn: "first-use" },
+				{ id: "build", title: "Build cache", startOn: "first-use" },
 			],
 		});
-		await openDiagnostics([services, agentServer()]);
-		await page.getByTestId("diagnostics-tab-services").click();
+		await openDiagnostics([daemons, agentServer()]);
+		await page.getByTestId("diagnostics-tab-daemons").click();
 
-		// kilo.core's services are listed among them too.
-		expect(rowIds("diagnostics-services").filter((id) => id?.includes("acme."))).toEqual([
-			"diagnostics-service-acme.server/daemon",
-			"diagnostics-service-acme.jobs/build",
-			"diagnostics-service-acme.server/index",
-			"diagnostics-service-acme.jobs/zip",
+		// kilo.core's daemons are listed among them too.
+		expect(rowIds("diagnostics-daemons").filter((id) => id?.includes("acme."))).toEqual([
+			"diagnostics-daemon-acme.server/daemon",
+			"diagnostics-daemon-acme.jobs/build",
+			"diagnostics-daemon-acme.server/index",
+			"diagnostics-daemon-acme.jobs/zip",
 		]);
 	});
 
-	it("lines up each service's kind, plugin and restart button in columns", async () => {
+	it("lines up each daemon's plugin and restart button in columns", async () => {
 		await openDiagnostics();
-		await page.getByTestId("diagnostics-tab-services").click();
-		const daemon = page.getByTestId("diagnostics-service-acme.server/daemon");
-		const task = page.getByTestId("diagnostics-service-acme.server/index");
-		await expect.element(daemon.getByText("Daemon", { exact: true })).toBeVisible();
-		await expect.element(task.getByText("Task", { exact: true })).toBeVisible();
+		await page.getByTestId("diagnostics-tab-daemons").click();
+		const daemon = page.getByTestId("diagnostics-daemon-acme.server/daemon");
+		const index = page.getByTestId("diagnostics-daemon-acme.server/index");
+		await expect.element(daemon.getByText("acme.server", { exact: true })).toBeVisible();
+		await expect.element(index.getByText("acme.server", { exact: true })).toBeVisible();
 
 		const left = (locator: { element(): Element }) =>
 			locator.element().getBoundingClientRect().left;
-		expect(left(daemon.getByText("Daemon"))).toBe(left(task.getByText("Task")));
-		expect(left(daemon.getByText("acme.server"))).toBe(left(task.getByText("acme.server")));
+		expect(left(daemon.getByText("acme.server"))).toBe(left(index.getByText("acme.server")));
 		// The status badges differ in width; the restart buttons must not shift with them.
 		expect(left(daemon.getByRole("button", { name: "Restart" }))).toBe(
-			left(task.getByRole("button", { name: "Restart" })),
+			left(index.getByRole("button", { name: "Restart" })),
 		);
 	});
 
-	it("describes a task that is never restarted", async () => {
+	it("describes a daemon that is never restarted", async () => {
 		await openDiagnostics();
-		await page.getByTestId("diagnostics-tab-services").click();
+		await page.getByTestId("diagnostics-tab-daemons").click();
 
 		await page.getByRole("button", { name: "Show details for Index files" }).click();
 
-		const details = page.getByTestId("diagnostics-service-details-acme.server/index");
-		await expect.element(details.getByText("Task")).toBeVisible();
+		const details = page.getByTestId("diagnostics-daemon-details-acme.server/index");
 		await expect.element(details.getByText("On first use")).toBeVisible();
 		await expect.element(details.getByText("Never restarted")).toBeVisible();
 	});
 
-	it("shows a failed service's local detail next to its error", async () => {
+	it("shows a failed daemon's local detail next to its error", async () => {
 		const { main } = await openDiagnostics();
-		main.sdkFor("acme.server").extensions.implement(KernelService, "daemon", {
+		main.sdkFor("acme.server").extensions.implement(KernelDaemon, "daemon", {
 			start: async () => {
 				throw new KernelError("BUSINESS", "Server exited before becoming ready (code 1).", {
 					detail: "Configuration is invalid\n↳ Unrecognized key: reasoning_display",
 				});
 			},
 		});
-		await page.getByTestId("diagnostics-tab-services").click();
+		await page.getByTestId("diagnostics-tab-daemons").click();
 
 		await page.getByRole("button", { name: "Show details for Agent server" }).click();
 
-		const details = page.getByTestId("diagnostics-service-details-acme.server/daemon");
+		const details = page.getByTestId("diagnostics-daemon-details-acme.server/daemon");
 		await expect
 			.element(details.getByText("Server exited before becoming ready (code 1)."))
 			.toBeVisible();
@@ -395,18 +392,18 @@ describe("diagnostics settings — services and logs", () => {
 });
 
 describe("diagnostics settings — tabs", () => {
-	it("shows plugins first and services on their own tab", async () => {
+	it("shows plugins first and daemons on their own tab", async () => {
 		await openDiagnostics();
 
 		await expect.element(page.getByTestId("diagnostics-plugins")).toBeVisible();
 		await expect
 			.element(page.getByTestId("diagnostics-tab-plugins"))
 			.toHaveAttribute("aria-selected", "true");
-		await expect.element(page.getByTestId("diagnostics-services")).not.toBeInTheDocument();
+		await expect.element(page.getByTestId("diagnostics-daemons")).not.toBeInTheDocument();
 
-		await page.getByTestId("diagnostics-tab-services").click();
+		await page.getByTestId("diagnostics-tab-daemons").click();
 
-		await expect.element(page.getByTestId("diagnostics-services")).toBeVisible();
+		await expect.element(page.getByTestId("diagnostics-daemons")).toBeVisible();
 		await expect.element(page.getByTestId("diagnostics-plugins")).not.toBeInTheDocument();
 	});
 
@@ -422,7 +419,7 @@ describe("diagnostics settings — tabs", () => {
 			.click();
 		await expect.element(restart).toBeEnabled();
 
-		await page.getByTestId("diagnostics-tab-services").click();
+		await page.getByTestId("diagnostics-tab-daemons").click();
 
 		await expect.element(page.getByTestId("diagnostics-plugin-changes")).toBeVisible();
 		await expect.element(restart).toBeEnabled();

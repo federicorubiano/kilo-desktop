@@ -516,6 +516,11 @@ function FilesViewContent({
 	]);
 
 	const explorerOnly = !metadata?.relativePath;
+	const outsideWorkspace =
+		!explorerOnly &&
+		workspaceFolders.length > 0 &&
+		Boolean(requestedWorkspaceDirectory) &&
+		!workspaceFolders.some((folder) => folder.path === requestedWorkspaceDirectory);
 	const shouldLoadWorkspaceList = Boolean(activeWorkspaceDirectory) && explorerOnly;
 	const workspaceListQuery = useQuery({
 		queryKey: filesListQueryKey(workspaceListDirectory),
@@ -873,14 +878,16 @@ function FilesViewContent({
 										<EmptyTitle>Opening file…</EmptyTitle>
 									</EmptyHeader>
 								</Empty>
-							) : fileError ? (
+							) : fileError || (!file && outsideWorkspace) ? (
 								<Empty data-qa-id="files-file-error">
 									<EmptyHeader>
 										<EmptyMedia variant="icon">
 											<CircleAlertIcon aria-hidden="true" />
 										</EmptyMedia>
 										<EmptyTitle>Could not open the file</EmptyTitle>
-										<EmptyDescription>{fileError}</EmptyDescription>
+										<EmptyDescription>
+											{fileError ?? "This file is outside the current workspace."}
+										</EmptyDescription>
 									</EmptyHeader>
 								</Empty>
 							) : selectedPath && isNotebookFile(selectedPath) ? (
@@ -965,6 +972,7 @@ function FilesViewContent({
 												read={readForMarkdown}
 												relativePath={selectedPath}
 												workspaceDirectory={documentWorkspaceDirectory ?? activeWorkspaceDirectory}
+												workSessionId={workSessionId}
 											/>
 										)}
 									</FindScope>

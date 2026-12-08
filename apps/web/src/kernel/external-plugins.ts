@@ -63,8 +63,8 @@ function definitionsOf(module: unknown): PluginDefinitions {
 
 function entryOf(module: unknown): PluginEntry {
 	const entry = (module as { default?: unknown } | null)?.default;
-	if (typeof (entry as PluginEntry | undefined)?.activate !== "function") {
-		throw new Error("Its web entry must default-export a plugin entry with `activate`.");
+	if (typeof (entry as PluginEntry | undefined)?.register !== "function") {
+		throw new Error("Its web entry must default-export a plugin entry with `register`.");
 	}
 	return entry as PluginEntry;
 }

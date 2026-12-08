@@ -1,8 +1,14 @@
 /**
  * The worker's conda sandbox: `envsDir` is conda's first envs directory and holds the seed;
+ * `sortEnvsDirs` holds one environment each so name and location sorting disagree;
  * `condarcPath` keeps real creates offline.
  */
-export type CondaSandbox = { envsDir: string; pkgsDir: string; condarcPath: string };
+export type CondaSandbox = {
+	envsDir: string;
+	pkgsDir: string;
+	condarcPath: string;
+	sortEnvsDirs: readonly [string, string, string];
+};
 
 /** Settings → Conda Environments (kilo.environments) copy and the sandbox's environment names. */
 export const environmentsData = {
@@ -18,6 +24,46 @@ export const environmentsData = {
 	freeEnvName: "e2e-ready",
 	/** Created by the create-flow spec; the sandbox is fresh for every worker. */
 	createdEnvName: "e2e-created",
+	/** One environment per extra envs dir, so name and location sorting disagree. */
+	sortEnvNames: { alpha: "e2e-sort-alpha", mike: "E2E-SORT-MIKE", zulu: "e2e-sort-zulu" },
+	/** Selects the sort fixtures from the full list, without using the search field. */
+	sortEnvNamePattern: /e2e-sort-/i,
+	/**
+	 * `sort-a` < `sort-b` < `sort-c`; by name the all-caps MIKE sits between
+	 * alpha and zulu, so the two sort fields produce different orders.
+	 */
+	sortExpectations: {
+		nameAscending: ["e2e-sort-alpha", "E2E-SORT-MIKE", "e2e-sort-zulu"],
+		nameDescending: ["e2e-sort-zulu", "E2E-SORT-MIKE", "e2e-sort-alpha"],
+		locationAscending: ["e2e-sort-zulu", "e2e-sort-alpha", "E2E-SORT-MIKE"],
+	},
+	/** The sort toolbar's rendered labels; tests select fields and directions by semantic key. */
+	sortLabels: {
+		sortBy: "Sort by",
+		order: "Order",
+		name: "Name",
+		location: "Location",
+		ascending: "Ascending",
+		descending: "Descending",
+	},
+	/**
+	 * Search queries and the empty state's copy. Each query matches only a sandbox
+	 * fixture, so host environments cannot change the expected result count.
+	 */
+	search: {
+		/** One-letter query; every listed row's name or prefix must contain it. */
+		oneLetterQuery: "l",
+		/** Two-letter prefix of the all-caps fixture's name. */
+		twoLetterQuery: "mi",
+		/** Lowercase query for the all-caps fixture, proving case-insensitive matching. */
+		nameQuery: "e2e-sort-mike",
+		/** Matches only the sort-b directory in the prefix, not any fixture's name. */
+		prefixQuery: "sort-b",
+		noMatchQuery: "no-such-environment-xyz",
+		emptyTitle: "No environments match",
+		emptyDescription: "Try a different name or location.",
+		clearLabel: "Clear search",
+	},
 	/** The real bridge applies an empty create offline; allow for its cold start. */
 	createTimeoutMs: 180_000,
 	/**

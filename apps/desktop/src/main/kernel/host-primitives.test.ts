@@ -96,7 +96,7 @@ async function boot(hostDeps: HostPrimitiveDeps) {
 	const kernel = createMainKernel({
 		host: createTestHost(),
 		registrations: [
-			testPlugin("acme.plain", { entry: { activate: () => {} } }),
+			testPlugin("acme.plain", { entry: { register: () => {} } }),
 			testPlugin("acme.trusted", {
 				manifest: {
 					permissions: {
@@ -114,7 +114,7 @@ async function boot(hostDeps: HostPrimitiveDeps) {
 						],
 					},
 				},
-				entry: { activate: () => {} },
+				entry: { register: () => {} },
 			}),
 		],
 	});
@@ -303,7 +303,7 @@ describe("host primitives", () => {
 		async function bootWindow(hostDeps: HostPrimitiveDeps) {
 			const trusted = testPlugin("acme.trusted", {
 				manifest: { permissions: { host: ["app-menu"] } },
-				entry: { activate: () => {} },
+				entry: { register: () => {} },
 			});
 			const pair = await createTestKernelPair({ main: [trusted], renderer: [trusted] });
 			provideHostPrimitives(pair.main.kernelSdk, hostDeps);

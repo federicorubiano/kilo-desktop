@@ -28,38 +28,20 @@ permissions:
   contents: read
 
 jobs:
-  secret_source:
-    runs-on: blacksmith-2vcpu-ubuntu-2404
-    permissions: {}
-    outputs:
-      source: ${{ steps.select.outputs.source }}
-    steps:
-      - id: select
-        env:
-          SOURCE: ${{ vars.DESKTOP_SIGNING_SECRET_SOURCE }}
-        run: |
-          case "${SOURCE:-secret}" in
-            secret|sts) printf 'source=%s\n' "${SOURCE:-secret}" >> "$GITHUB_OUTPUT" ;;
-            *) echo '::error::DESKTOP_SIGNING_SECRET_SOURCE must be secret or sts.'; exit 1 ;;
-          esac
-
   mac_sts:
-    needs: secret_source
-    if: needs.secret_source.outputs.source == 'sts' && (inputs.platform == 'all' || inputs.platform == 'mac')
+    if: inputs.platform == 'all' || inputs.platform == 'mac'
     permissions:
       contents: read
       id-token: write
     uses: ./.github/workflows/build_macos_sts.yml
-    secrets: inherit
 
   build:
-    needs: secret_source
-    if: needs.secret_source.outputs.source == 'secret' || inputs.platform != 'mac'
+    if: inputs.platform != 'mac'
     strategy:
       fail-fast: false
       matrix:
-        target: ${{ inputs.platform == 'all' && fromJSON(needs.secret_source.outputs.source == 'secret' && '["mac","windows","windows-arm64","linux","linux-arm64"]' || '["windows","windows-arm64","linux","linux-arm64"]') || fromJSON(format('["{0}"]', inputs.platform)) }}
-    runs-on: ${{ matrix.target == 'mac' && 'blacksmith-6vcpu-macos-latest' || matrix.target == 'windows' && 'blacksmith-8vcpu-windows-2025' || matrix.target == 'windows-arm64' && 'windows-11-vs2026-arm' || matrix.target == 'linux-arm64' && 'blacksmith-4vcpu-ubuntu-2404-arm' || 'blacksmith-4vcpu-ubuntu-2404' }}
+        target: ${{ inputs.platform == 'all' && fromJSON('["windows","windows-arm64","linux","linux-arm64"]') || fromJSON(format('["{0}"]', inputs.platform)) }}
+    runs-on: ${{ matrix.target == 'windows' && 'blacksmith-8vcpu-windows-2025' || matrix.target == 'windows-arm64' && 'windows-11-vs2026-arm' || matrix.target == 'linux-arm64' && 'blacksmith-4vcpu-ubuntu-2404-arm' || 'blacksmith-4vcpu-ubuntu-2404' }}
     timeout-minutes: 90
     environment: preview
     permissions:
@@ -70,8 +52,8 @@ jobs:
       UPDATE_PUBLISH_URL: ${{ vars.UPDATE_PUBLISH_URL }}
       UPDATE_PUBLISH_URL_PREVIEW: ${{ vars.UPDATE_PUBLISH_URL_PREVIEW }}
       UPDATE_PUBLISH_URL_STABLE: ${{ vars.UPDATE_PUBLISH_URL_STABLE }}
-      AZURE_KEY_VAULT_URI: ${{ secrets.AZURE_KEY_VAULT_URI }}
-      AZURE_CERT_NAME: ${{ secrets.AZURE_CERT_NAME }}
+      AZURE_KEY_VAULT_URI: ${{ vars.AZURE_KEY_VAULT_URI }}
+      AZURE_CERT_NAME: ${{ vars.AZURE_CERT_NAME }}
       # Service IDs for official builds (see docs/releases.md); not committed.
       VITE_SENTRY_DSN: ${{ vars.VITE_SENTRY_DSN }}
       VITE_BRIDGE_SENTRY_DSN: ${{ vars.VITE_BRIDGE_SENTRY_DSN }}
@@ -100,32 +82,22 @@ jobs:
 
       - uses: ./.github/actions/cache-electron-rebuild
 
-      - name: Setup macOS code signing
-        if: matrix.target == 'mac'
-        uses: ./.github/actions/setup-macos-codesign
-        with:
-          certificate_base64: ${{ secrets.OSX_BUILD_CERTIFICATE_BASE64 }}
-          certificate_password: ${{ secrets.OSX_P12_PASSWORD }}
-          notarization_key: ${{ secrets.OSX_NOTARIZATION_KEY }}
-          notarization_key_id: ${{ secrets.OSX_NOTARIZATION_KEY_ID }}
-          notarization_key_issuer: ${{ secrets.OSX_NOTARIZATION_KEY_ISSUER }}
-
       - name: Setup Windows code signing
         if: matrix.target == 'windows' || matrix.target == 'windows-arm64'
         uses: ./.github/actions/setup-windows-codesign
         with:
-          client_id: ${{ secrets.AZURE_CLIENT_ID }}
-          tenant_id: ${{ secrets.AZURE_TENANT_ID }}
-          subscription_id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
-          key_vault_uri: ${{ secrets.AZURE_KEY_VAULT_URI }}
-          cert_name: ${{ secrets.AZURE_CERT_NAME }}
+          client_id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant_id: ${{ vars.AZURE_TENANT_ID }}
+          subscription_id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+          key_vault_uri: ${{ vars.AZURE_KEY_VAULT_URI }}
+          cert_name: ${{ vars.AZURE_CERT_NAME }}
 
       - name: Make
         run: pnpm run make
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: ${{ matrix.target == 'mac' && 'mac-arm64' || endsWith(matrix.target, '-arm64') && matrix.target || format('{0}-x64', matrix.target) }}
+          name: ${{ endsWith(matrix.target, '-arm64') && matrix.target || format('{0}-x64', matrix.target) }}
           path: |
             apps/desktop/out/make/**/*.dmg
             apps/desktop/out/make/**/*.zip

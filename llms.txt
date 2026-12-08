@@ -4,12 +4,12 @@
 
 Key rules for agents changing this repo:
 
-- Design every feature in plugin building blocks before coding: which plugin owns it (a plugin is a product area), which domain objects hold its state, which existing extension points it contributes to, whether it truly needs a new one (only when something outside the owner contributes), and its commands, tools, context keys and services. See [Designing a feature](docs/plugin-architecture.md#designing-a-feature) and the `design-feature` skill.
+- Design every feature in plugin building blocks before coding: which plugin owns it (a plugin is a product area), which domain objects hold its state, which existing extension points it contributes to, whether it truly needs a new one (only when something outside the owner contributes), and its commands, tools, context keys and daemons. See [Designing a feature](docs/plugin-architecture.md#designing-a-feature) and the `design-feature` skill.
 - Plugins are layered and dependencies only point down: kernel → `kilo.core` → `kilo.shell` → `kilo.work-sessions` → `kilo.chat` → feature plugins.
 - Plugins never import another plugin's code; only its `./contracts` (and `./plugin.json`, and in tests its `./testing`). They meet through the kernel. `pnpm lint` enforces this.
 - The host (`apps/*`) provides only `kernel/*` primitives; never add product features there. The kernel never names a plugin.
 - Ids are qualified by plugin: `<plugin>/<name>` for extension points, domain objects, object types, commands and context keys; manifests use local names.
-- Every plugin is removable: `sdk.domainObjects.get(X)` may be `null`, an extension point whose owner is missing reads as empty. Activation is fast; slow work is a `kernel/service`.
+- Every plugin is removable: `sdk.domainObjects.get(X)` may be `null`, an extension point whose owner is missing reads as empty. Registration is fast; in-process async work runs in `start()` / `stop()`, and supervised child processes are `kernel/daemon` contributions.
 - Expected failures throw `KernelError` (its code and message cross processes).
 - Tests boot real kernels (`createPluginHost`, `createTestKernelPair`, host plugins' `./testing` fixtures); no hand-rolled kernels, no module mocks in browser tests, no dynamic imports.
 - Bundled plugins register in `packages/bundled-plugins` and the entry maps; every plugin ships an `@smoke` e2e spec. Declare every import in the plugin's `package.json` (`pnpm check:plugin-isolation`).
@@ -39,12 +39,12 @@ Key rules for agents changing this repo:
 
 ## Kernel API entry points
 
-- [@kilo-desktop/kernel](packages/kernel/src/index.ts): `definePlugin`, `defineExtensionPoint`, `defineDecisionExtensionPoint`, `implementation`, `defineDomainObject`, `method`, `defineObjectType`, `ref`, `KernelError`, `mainHost`, kernel extension points (`KernelCommand`, `KernelService`, `KernelQuit`, `KernelWindowView`, `KernelFlag`, …) and domain objects (`KernelApp`, `KernelWindows`, `KernelIdentity`, `KernelFlags`, `KernelTelemetry`, …)
+- [@kilo-desktop/kernel](packages/kernel/src/index.ts): `definePlugin`, `defineExtensionPoint`, `defineDecisionExtensionPoint`, `implementation`, `defineDomainObject`, `method`, `defineObjectType`, `ref`, `KernelError`, `mainHost`, kernel extension points (`KernelCommand`, `KernelDaemon`, `KernelQuit`, `KernelWindowView`, `KernelFlag`, …) and domain objects (`KernelApp`, `KernelDaemons`, `KernelWindows`, `KernelIdentity`, `KernelFlags`, `KernelTelemetry`, …)
 - [@kilo-desktop/kernel/web](packages/kernel/src/web/index.ts): React bindings — `useSdk`, `useExtensions`, `useExclusive`, `useDomainObject`, `useDomainObjectState`, `useContextKey`, `RenderContribution`, `dragSourceProps`, `useDropTarget`
-- [@kilo-desktop/kernel/main](packages/kernel/src/main/index.ts): the main-process kernel and service supervisor (host use)
+- [@kilo-desktop/kernel/main](packages/kernel/src/main/index.ts): the main-process kernel and daemon supervisor (host use)
 - [@kilo-desktop/kernel/testing](packages/kernel/src/testing/index.ts): `createTestKernelPair`, `createTestHost`, `createMemoryStorage`
 - [@kilo-desktop/kernel/testing/plugin-host](packages/kernel/src/testing/plugin-host.tsx): `createPluginHost` → `renderSlot`, `invoke`
-- [Plugin SDK](packages/kernel/src/sdk.ts): what `activate(sdk)` receives — `extensions`, `domainObjects`, `context`, `ports`, `host`, `logger`, `onDispose`
+- [Plugin SDK](packages/kernel/src/sdk.ts): what `register(sdk)` receives — `extensions`, `domainObjects`, `context`, `ports`, `host`, `logger`, `onDispose`
 - [Manifest schema](packages/kernel/src/manifest.ts): the v1 `plugin.json` schema
 
 ## Optional

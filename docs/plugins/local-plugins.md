@@ -3,7 +3,7 @@
 A local plugin is your own plugin, run by the installed app (Stable or
 Preview) from your plugins folder. It is the same kind of plugin as a bundled
 one — a `plugin.json`, a main and/or web entry, contracts — loaded from disk
-at launch instead of compiled in. The design is decision 83 in
+at launch instead of compiled in. The design is decision 88 in
 [plugin-architecture.md](../plugin-architecture.md#decision-log).
 
 ## Trust
@@ -42,8 +42,8 @@ local-plugins/
 └── my-plugin/
     ├── plugin.json
     ├── contracts.js   ← export const definitions = { domainObjects, extensionPoints, objectTypes }
-    ├── main.js        ← export default definePlugin({ activate(sdk) { … } })
-    └── web.js         ← export default definePlugin({ activate(sdk) { … } })
+    ├── main.js        ← export default definePlugin({ register(sdk) { … } })
+    └── web.js         ← export default definePlugin({ register(sdk) { … } })
 ```
 
 ## Where a plugin's data lives

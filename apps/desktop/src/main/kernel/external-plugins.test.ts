@@ -76,7 +76,7 @@ function manifest(id: string, overrides: Record<string, unknown> = {}) {
 async function writePlugin(
 	folder: string,
 	pluginManifest: unknown,
-	files: Record<string, string> = { "main.js": "export default { activate() {} };" },
+	files: Record<string, string> = { "main.js": "export default { register() {} };" },
 ): Promise<string> {
 	const root = path.join(directory, folder);
 	await mkdir(root, { recursive: true });
@@ -184,7 +184,7 @@ describe("ExternalPlugins — scanning", () => {
 
 	it("hints that a node_modules folder isn't loaded, without rejecting the plugin", async () => {
 		await writePlugin("deps", manifest("acme.deps"), {
-			"main.js": "export default { activate() {} };",
+			"main.js": "export default { register() {} };",
 			"node_modules/left-pad/index.js": "export default 1;",
 		});
 		await writePlugin("plain", manifest("acme.plain"));
@@ -276,7 +276,7 @@ describe("ExternalPlugins — scanning", () => {
 		const project = await mkdtemp(path.join(os.tmpdir(), "kilo-linked-plugin-"));
 		try {
 			await writeFile(path.join(project, "plugin.json"), JSON.stringify(manifest("acme.linked")));
-			await writeFile(path.join(project, "main.js"), "export default { activate() {} };");
+			await writeFile(path.join(project, "main.js"), "export default { register() {} };");
 			await symlink(project, path.join(directory, "linked"));
 			const plugins = create();
 			await plugins.refresh();
@@ -319,7 +319,7 @@ describe("ExternalPlugins — approval", () => {
 		await approveAll(plugins);
 		expect(stateOf(plugins).plugins[0]?.approved).toBe(true);
 
-		await writeFile(path.join(root, "main.js"), "export default { activate() { /* changed */ } };");
+		await writeFile(path.join(root, "main.js"), "export default { register() { /* changed */ } };");
 		await plugins.refresh();
 
 		expect(stateOf(plugins).plugins[0]).toMatchObject({ approved: false, status: "ready" });
@@ -330,7 +330,7 @@ describe("ExternalPlugins — approval", () => {
 		const plugins = create();
 		await plugins.refresh();
 		const { hash } = stateOf(plugins).plugins[0]!;
-		await writeFile(path.join(root, "main.js"), "export default { activate() { /* changed */ } };");
+		await writeFile(path.join(root, "main.js"), "export default { register() { /* changed */ } };");
 		await plugins.refresh();
 
 		await expect(plugins.approve("acme.hello", hash!)).rejects.toMatchObject({ code: "CONFLICT" });
@@ -383,9 +383,9 @@ describe("ExternalPlugins — loading at launch", () => {
 			"hello",
 			manifest("acme.hello", { contracts: "./contracts.js", web: "./web.js" }),
 			{
-				"main.js": "export default { activate() {} };",
+				"main.js": "export default { register() {} };",
 				"contracts.js": "export const definitions = { domainObjects: [] };",
-				"web.js": "export default { activate() {} };",
+				"web.js": "export default { register() {} };",
 			},
 		);
 		const store = memoryStore({ enabled: true });
@@ -399,7 +399,7 @@ describe("ExternalPlugins — loading at launch", () => {
 			manifest: { id: "acme.hello" },
 			definitions: { domainObjects: [] },
 			source: "external",
-			entry: { activate: expect.any(Function) },
+			entry: { register: expect.any(Function) },
 		});
 		expect(plugins.webPluginIds()).toEqual(["acme.hello"]);
 		expect(plugins.state()).toMatchObject({
@@ -454,7 +454,7 @@ describe("ExternalPlugins — loading at launch", () => {
 		const plugins = create({ store });
 		await plugins.load();
 
-		await writeFile(path.join(root, "main.js"), "export default { activate() {} };");
+		await writeFile(path.join(root, "main.js"), "export default { register() {} };");
 		await plugins.refresh();
 		const [rebuilt] = stateOf(plugins).plugins;
 		await plugins.approve("acme.bad", rebuilt!.hash!);
@@ -474,7 +474,7 @@ describe("ExternalPlugins — loading at launch", () => {
 		await plugins.load();
 		expect(stateOf(plugins).restartNeeded).toBe(false);
 
-		await writeFile(path.join(root, "main.js"), "export default { activate() { return 2; } };");
+		await writeFile(path.join(root, "main.js"), "export default { register() { return 2; } };");
 		await plugins.refresh();
 		const [updated] = stateOf(plugins).plugins;
 		await plugins.approve("acme.hello", updated!.hash!);
@@ -489,7 +489,7 @@ describe("ExternalPlugins — loading at launch", () => {
 		const root = path.join(directory, "symlinked");
 		await mkdir(root, { recursive: true });
 		await symlink(externalManifest, path.join(root, "plugin.json"));
-		await writeFile(path.join(root, "main.js"), "export default { activate() {} };");
+		await writeFile(path.join(root, "main.js"), "export default { register() {} };");
 		const plugins = create();
 
 		await plugins.refresh();
@@ -513,7 +513,7 @@ describe("ExternalPlugins — loading at launch", () => {
 
 		expect(stateOf(plugins).plugins[0]).toMatchObject({
 			status: "failed",
-			message: expect.stringMatching(/activate/),
+			message: expect.stringMatching(/register/),
 		});
 	});
 
@@ -521,7 +521,7 @@ describe("ExternalPlugins — loading at launch", () => {
 		const root = await writePlugin("hello", manifest("acme.hello"));
 		const store = memoryStore({ enabled: true });
 		await approveAll(create({ store }));
-		const importModule = vi.fn(async () => ({ default: { activate() {} } }));
+		const importModule = vi.fn(async () => ({ default: { register() {} } }));
 		const plugins = create({ store, importModule });
 
 		await plugins.load();
@@ -622,7 +622,7 @@ describe("ExternalPlugins — importing a zip", () => {
 
 	const helloFiles = (version = "0.1.0") => ({
 		"hello/plugin.json": JSON.stringify(manifest("acme.hello", { version })),
-		"hello/main.js": "export default { activate() {} };",
+		"hello/main.js": "export default { register() {} };",
 	});
 
 	it("installs the plugin into a folder named after its id, disabled, and lists it", async () => {
@@ -639,7 +639,7 @@ describe("ExternalPlugins — importing a zip", () => {
 			"acme.hello",
 		]);
 		expect(await readFile(path.join(directory, "acme.hello", "main.js"), "utf8")).toContain(
-			"activate",
+			"register",
 		);
 		expect(stateOf(plugins).plugins).toEqual([
 			expect.objectContaining({ id: "acme.hello", status: "ready", approved: false }),
@@ -741,7 +741,7 @@ describe("ExternalPlugins — windows", () => {
 				contracts: "./dist/contracts.js",
 			}),
 			{
-				"dist/web.js": "export default { activate() {} };",
+				"dist/web.js": "export default { register() {} };",
 				"dist/contracts.js": "export const definitions = {};",
 				"dist/chunk.js": "export const x = 1;",
 			},
@@ -809,7 +809,7 @@ describe("ExternalPlugins — windows", () => {
 			path.join(folder, "hello", "plugin.json"),
 			JSON.stringify(manifest("acme.hello")),
 		);
-		await writeFile(path.join(folder, "hello", "main.js"), "export default { activate() {} };");
+		await writeFile(path.join(folder, "hello", "main.js"), "export default { register() {} };");
 
 		const scanned = new Promise<void>((resolve) => {
 			const off = plugins.onChange(() => {
@@ -831,7 +831,7 @@ describe("ExternalPlugins — windows", () => {
 			archive,
 			zipSync({
 				"plugin.json": strToU8(JSON.stringify(manifest("acme.hello"))),
-				"main.js": strToU8("export default { activate() {} };"),
+				"main.js": strToU8("export default { register() {} };"),
 			}),
 		);
 		const store = memoryStore({ enabled: true });
@@ -855,7 +855,7 @@ describe("ExternalPlugins — windows", () => {
 			archive,
 			zipSync({
 				"plugin.json": strToU8(JSON.stringify(manifest("acme.hello"))),
-				"main.js": strToU8("export default { activate() {} };"),
+				"main.js": strToU8("export default { register() {} };"),
 			}),
 		);
 		await symlink(path.join(directory, "does-not-exist"), path.join(directory, "acme.hello"));
@@ -878,7 +878,7 @@ describe("ExternalPlugins — windows", () => {
 			"webonly",
 			{ ...manifest("acme.webonly"), main: undefined, web: "./web.js" },
 			{
-				"web.js": "export default { activate() {} };",
+				"web.js": "export default { register() {} };",
 			},
 		);
 		const store = memoryStore({ enabled: true });

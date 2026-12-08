@@ -1,6 +1,7 @@
 // Test host for plugins that contribute to kilo.shell: boots the real shell
 // (main + renderer) with guest plugins and renders the window.
 import { cleanup, render } from "@testing-library/react";
+import { StrictMode } from "react";
 
 import type {
 	FlagValue,
@@ -75,6 +76,8 @@ export interface ShellHostOptions {
 	/** The user's local plugins, where the host loads them. */
 	readonly externalPlugins?: MainKernelHost["externalPlugins"];
 	readonly relaunch?: MainKernelHost["relaunch"];
+	/** Renders the window under React StrictMode, as the app does in development. */
+	readonly strictMode?: boolean;
 }
 
 export interface ShellHost {
@@ -98,7 +101,7 @@ export function contributor(
 ): GuestPlugin {
 	return {
 		manifest: testManifest(id, { contributes: { extensions }, ...extra }),
-		web: { activate },
+		web: { register: activate },
 	};
 }
 
@@ -131,7 +134,7 @@ export async function renderShell(
 	const core = options.core ?? acceptTerms;
 	const everyGuest = core
 		? [
-				{ manifest: coreManifest, definitions: CORE_DEFINITIONS, main: { activate: core } },
+				{ manifest: coreManifest, definitions: CORE_DEFINITIONS, main: { register: core } },
 				...guests,
 			]
 		: guests;
@@ -177,11 +180,12 @@ export async function renderShell(
 	if (!options.onboarding)
 		await main.kernelSdk.domainObjects.get(Onboarding)?.methods.complete(undefined);
 	options.beforeRender?.(main);
-	render(
+	const root = (
 		<KernelProvider kernel={renderer}>
 			<KernelRoot />
-		</KernelProvider>,
+		</KernelProvider>
 	);
+	render(options.strictMode ? <StrictMode>{root}</StrictMode> : root);
 	const renderers = [renderer];
 	const openWindow = async (windowId: string, window?: Omit<RendererWindow, "id">) => {
 		const opened = await openKernelWindow(windowId, window);

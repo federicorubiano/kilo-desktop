@@ -9,6 +9,7 @@ import {
 	useAui,
 	useAuiState,
 } from "@assistant-ui/react";
+import type { OpenCodeRuntimeExtras } from "@assistant-ui/react-opencode";
 import {
 	CheckIcon,
 	ChevronDownIcon,
@@ -64,7 +65,10 @@ import {
 import { usePendingInteractions } from "../interactions/PendingInteractionsContext";
 import { useChatConnection } from "../runtime/chat-connection";
 import { usePlanHiddenCallIds, usePlanReady } from "../plan/use-plan-thread-projection";
-import { useOptionalOpenCodeSession } from "../runtime/use-optional-opencode-runtime-extras";
+import {
+	useOpenCodeExtrasSlice,
+	useOptionalOpenCodeSession,
+} from "../runtime/use-optional-opencode-runtime-extras";
 import { useOptionalChatModelSelection } from "../selection/ChatModelSelectionContext";
 import { isKiloGatewayProvider } from "../selection/model-catalog";
 import { useKiloSignIn } from "../selection/use-kilo-sign-in";
@@ -92,8 +96,17 @@ import {
 	openCodeTextIsStreaming,
 } from "./assistant-working-indicator-mode";
 import { UserMessageAttachments } from "./attachment";
+import { ReplyTextSurface } from "../reading/reading-ui";
+import { ReadReplyButton } from "../reading/reply-focus";
+import { BookmarkButton } from "../saved/BookmarkButton";
 import { UserEditComposer } from "./user-edit-composer";
-import { chatErrorHint, displayChatError, isKiloSignInError, messageErrorText } from "./chat-error";
+import {
+	chatErrorHint,
+	displayChatError,
+	isKiloSignInError,
+	messageErrorText,
+	turnErrorText,
+} from "./chat-error";
 import { MarkdownText } from "./markdown-text";
 import { Reasoning } from "./reasoning";
 import { TooltipIconButton } from "./tooltip-icon-button";
@@ -256,22 +269,44 @@ const ChatErrorContent: FC<{ errorText: string | undefined }> = ({ errorText }) 
 	);
 };
 
+const selectSendError = (extras: OpenCodeRuntimeExtras) => extras.state.turnError;
+const selectHistoryLoaded = (extras: OpenCodeRuntimeExtras) =>
+	extras.state.loadState.type === "ready";
+const selectReverted = (extras: OpenCodeRuntimeExtras) =>
+	extras.session?.revert?.messageID !== undefined;
+
 /**
- * The chat's last turn failed before Kilo replied (e.g. it refused the model),
- * so no reply carries the error: it is shown after the prompt instead.
+ * The chat's last turn failed before Kilo replied (e.g. it had no model, or
+ * refused it), so no reply carries the error: it is shown after the prompt
+ * instead, or on an empty transcript when the server never stored the prompt.
+ *
+ * kilo.core records the server's `session.error` as the chat's `lastError`.
+ * A send the server refused never produces one, so the runtime keeps that
+ * error until the next turn starts.
  */
 export const UnansweredTurnError: FC = () => {
 	const chatId = useAuiState((s) => s.threadListItem.remoteId);
-	const error = useDomainObjectState(Chats, (state) =>
+	const lastError = useDomainObjectState(Chats, (state) =>
 		chatId ? state.chats[chatId]?.activity.lastError : undefined,
 	);
+	const sendError = useOpenCodeExtrasSlice(selectSendError);
+	// An empty transcript only means "no prompt recorded" once its history has
+	// loaded, and not when a revert hides every message (kilo.core keeps the
+	// reverted turn's lastError until the next turn starts).
+	const historyLoaded = useOpenCodeExtrasSlice(selectHistoryLoaded) ?? false;
+	const reverted = useOpenCodeExtrasSlice(selectReverted) ?? false;
 	const unanswered = useAuiState(
-		(s) => !s.thread.isRunning && s.thread.messages.at(-1)?.role === "user",
+		(s) =>
+			!s.thread.isRunning &&
+			(s.thread.messages.length === 0
+				? historyLoaded && !reverted
+				: s.thread.messages.at(-1)?.role === "user"),
 	);
-	if (!unanswered || !error) return null;
+	const error = sendError?.error ?? (unanswered ? lastError : undefined);
+	if (!error) return null;
 	return (
 		<div role="alert" className={CHAT_ERROR_CARD} data-qa-id="chat-message-error">
-			<ChatErrorContent errorText={error.message} />
+			<ChatErrorContent errorText={turnErrorText(error)} />
 		</div>
 	);
 };
@@ -529,7 +564,11 @@ const AssistantMessage: FC = () => {
 								case "group-activity":
 									return <ActivityGroup group={part}>{children}</ActivityGroup>;
 								case "text":
-									return <MarkdownText />;
+									return (
+										<ReplyTextSurface>
+											<MarkdownText />
+										</ReplyTextSurface>
+									);
 								case "reasoning":
 									return <Reasoning {...part} />;
 								case "tool-call":
@@ -607,6 +646,8 @@ const AssistantActionBar: FC<{ hidden: boolean }> = ({ hidden }) => (
 		)}
 	>
 		<MessageCopyButton />
+		<BookmarkButton />
+		<ReadReplyButton />
 		<ActionBarMorePrimitive.Root>
 			<Tooltip disableHoverablePopup>
 				<TooltipTrigger

@@ -24,7 +24,7 @@ import {
 } from "../../contracts";
 import { activateWorkspaces } from "./index";
 
-const workspacesWebEntry = definePlugin({ activate: activateWorkspaces });
+const workspacesWebEntry = definePlugin({ register: activateWorkspaces });
 
 const APP: Workspace = {
 	id: "w-app",
@@ -51,7 +51,7 @@ function fakeWorkspacesMain(
 	};
 	let failNext: string | undefined;
 	const entry: PluginEntry = {
-		activate(sdk) {
+		register(sdk) {
 			const set = (list: Workspace[], activeId: string | null) => {
 				workspaces.setState({
 					workspaces: list,
@@ -483,7 +483,7 @@ function templateSource(
 			},
 		},
 		web: definePlugin({
-			activate(sdk) {
+			register(sdk) {
 				sdk.extensions.implement(WorkspaceSource, "template", {
 					icon: BookIcon,
 					Component: TemplateSource,

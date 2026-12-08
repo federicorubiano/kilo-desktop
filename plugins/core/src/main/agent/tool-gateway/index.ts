@@ -1,6 +1,6 @@
 import path from "node:path";
 
-import { flagKey, KernelService, mainHost, type PluginSdk } from "@kilo-desktop/kernel";
+import { flagKey, mainHost, type PluginSdk } from "@kilo-desktop/kernel";
 
 import {
 	EXTERNAL_AI_APPS_FLAG,
@@ -36,7 +36,6 @@ export function externalClientsDefaultPort(channel: WebMcpChannel): number {
 	return EXTERNAL_CLIENTS_DEFAULT_PORT[channel];
 }
 
-const SERVICE_ID = "tool-gateway";
 const EXTERNAL_AI_APPS_FLAG_KEY = flagKey(EXTERNAL_AI_APPS_FLAG);
 /** Prefixed with the area: kilo.core's storage is shared by its areas. */
 const EXTERNAL_APPS_NAMESPACE = "agent-external-apps";
@@ -58,10 +57,10 @@ export interface AgentToolGatewayOptions {
 export interface AgentToolGateway {
 	/** Where the bundled Kilo reaches the tools while the endpoint listens. */
 	kiloEndpoint(): KiloToolEndpointConnection | undefined;
-	/** Settles once the gateway service's first start has finished, whether or not it succeeded. */
-	readonly firstStart: Promise<void>;
-	/** Hears each new Kilo endpoint (a fresh URL and token). */
-	onEndpointChange(listener: () => void): () => void;
+	/** Adopts legacy external apps, initializes the external listener, and starts Kilo's MCP endpoint. */
+	start(): Promise<void>;
+	/** Stops both MCP listeners; safe whether or not `start()` ran or is still in flight. */
+	stop(): Promise<void>;
 }
 
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
@@ -69,7 +68,7 @@ const errorText = (error: unknown) => (error instanceof Error ? error.message : 
 /**
  * The agent tool gateway: `kilo.core/tool` contributions served over MCP to
  * the bundled Kilo (per-start token, loopback) and to paired external AI
- * apps, as the `tool-gateway` daemon.
+ * apps, started and stopped with kilo.core's plugin lifecycle.
  *
  * - Tools run in main (decision 47); the catalog follows the extension point.
  * - Kilo calls carry the calling chat (stamped by Desktop's Kilo plugin); its
@@ -82,9 +81,7 @@ const errorText = (error: unknown) => (error instanceof Error ? error.message : 
  * - External AI apps are the `kilo.core/external-apps` domain object, changed
  *   only by kilo.core and kilo.shell's settings, and run only while their
  *   flag (`kernel/flag:external-api-apps-settings`) is on. kilo.agent's and
- *   origin's paired apps are adopted once when the service first starts.
- * - The Kilo endpoint lives as long as the service; each start makes a new
- *   URL and token, announced to `onEndpointChange` so the server can follow.
+ *   origin's paired apps are adopted once on plugin start.
  */
 export function createAgentToolGateway(
 	sdk: PluginSdk,
@@ -183,41 +180,42 @@ export function createAgentToolGateway(
 		);
 	};
 
-	const endpointListeners = new Set<() => void>();
-	let settleFirstStart = () => {};
-	const firstStart = new Promise<void>((resolve) => (settleFirstStart = resolve));
+	let stopped = false;
+	let starting: Promise<void> | undefined;
 
-	sdk.extensions.implement(KernelService, SERVICE_ID, {
-		start: async () => {
-			try {
-				await adopt(options.kiloAgentExternalClients, importKiloAgentExternalClients);
-				await adopt(options.originExternalClients, importOriginExternalClients);
-				await external.init();
-				const connection = await kiloEndpoint.start();
-				sdk.logger.info(`Agent tool endpoint for Kilo listening on ${connection.url}.`);
-				for (const listener of [...endpointListeners]) listener();
-			} finally {
-				settleFirstStart();
+	const start = (): Promise<void> => {
+		if (stopped) return Promise.resolve();
+		starting ??= (async () => {
+			await adopt(options.kiloAgentExternalClients, importKiloAgentExternalClients);
+			if (stopped) return;
+			await adopt(options.originExternalClients, importOriginExternalClients);
+			if (stopped) return;
+			await external.init();
+			if (stopped) return;
+			const connection = await kiloEndpoint.start();
+			if (stopped) {
+				await kiloEndpoint.stop();
+				return;
 			}
-		},
-		stop: async () => {
-			await Promise.all([kiloEndpoint.stop(), external.stop()]);
-		},
-	});
+			sdk.logger.info(`Agent tool endpoint for Kilo listening on ${connection.url}.`);
+		})();
+		return starting;
+	};
+
+	const stop = async (): Promise<void> => {
+		stopped = true;
+		await starting?.catch(() => undefined);
+		await Promise.all([kiloEndpoint.stop(), external.dispose()]);
+	};
 
 	sdk.onDispose(() => {
 		catalog.dispose();
-		void kiloEndpoint.stop();
-		void external.dispose();
 	});
 
 	return {
 		kiloEndpoint: () => kiloEndpoint.connection,
-		firstStart,
-		onEndpointChange(listener) {
-			endpointListeners.add(listener);
-			return () => endpointListeners.delete(listener);
-		},
+		start,
+		stop,
 	};
 }
 

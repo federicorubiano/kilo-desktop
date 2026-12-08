@@ -1,11 +1,4 @@
-import {
-	useDeferredValue,
-	useEffect,
-	useLayoutEffect,
-	useRef,
-	useState,
-	type ReactNode,
-} from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import {
 	Navigate,
 	Outlet,
@@ -70,8 +63,6 @@ export function SettingsLayout() {
 	const [titleSlot, setTitleSlot] = useState<HTMLElement | null>(null);
 	const [descriptionSlot, setDescriptionSlot] = useState<HTMLElement | null>(null);
 	const [actionsSlot, setActionsSlot] = useState<HTMLElement | null>(null);
-	// The modal paints and starts animating before the section renders.
-	const contentReady = useDeferredValue(true, false);
 
 	const previousPathname = useRef(pathname);
 	useLayoutEffect(() => {
@@ -122,7 +113,8 @@ export function SettingsLayout() {
 				aria-label="Settings"
 				showCloseButton={false}
 				data-qa-id="settings-modal"
-				className="top-[calc(50%+var(--shell-titlebar-height,2.5rem)/2)] flex h-[min(60rem,calc(100dvh-var(--shell-titlebar-height,2.5rem)-2rem))] w-[min(80rem,calc(100vw-2rem))] max-w-none gap-0 overflow-hidden p-0 sm:max-w-none"
+				overlayClassName="data-open:animate-none!"
+				className="top-[calc(50%+var(--shell-titlebar-height,2.5rem)/2)] flex h-[min(60rem,calc(100dvh-var(--shell-titlebar-height,2.5rem)-2rem))] w-[min(80rem,calc(100vw-2rem))] max-w-none gap-0 overflow-hidden p-0 data-open:animate-none! sm:max-w-none"
 			>
 				<SettingsSidebar />
 				<div className="flex min-h-0 min-w-0 flex-1 flex-col" data-qa-id="settings-page">
@@ -158,7 +150,7 @@ export function SettingsLayout() {
 								<SettingsHeaderSlotsProvider
 									value={{ title: titleSlot, description: descriptionSlot, actions: actionsSlot }}
 								>
-									{contentReady ? <Outlet /> : null}
+									<Outlet />
 								</SettingsHeaderSlotsProvider>
 							</SettingsTrailProvider>
 						</div>

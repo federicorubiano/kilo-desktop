@@ -4,7 +4,7 @@ import { EXTERNAL_PLUGINS_CHANNEL } from "@kilo-desktop/kernel";
 
 import { externalPluginRegistrations } from "./external-plugins";
 
-const entry = { activate: () => {} };
+const entry = { register: () => {} };
 const definitions = { domainObjects: [] };
 
 function modules(table: Record<string, unknown>) {

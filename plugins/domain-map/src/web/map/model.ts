@@ -57,6 +57,12 @@ export interface DomainMapInput {
 	/** Excluded from subscription edges so the map's own observer listeners don't draw themselves. */
 	readonly selfPluginId?: string;
 	readonly isProvided: (domainId: string) => boolean;
+	/** Include owned domain object spheres on their owner platforms. Defaults to true. */
+	readonly includeDomains?: boolean;
+	/** Include live runtime subscriptions, window mirrors, and subscribed contributions. Defaults to `includeDomains`. */
+	readonly includeSubscriptions?: boolean;
+	/** Include every resolved plugin even when it carries no shown domains or extension points. */
+	readonly includeAllPlugins?: boolean;
 	readonly includeUnprovided: boolean;
 	readonly includePoints: boolean;
 }
@@ -95,10 +101,13 @@ export interface MapContribution {
 
 /**
  * A live subscription from a domain object (or its window mirror) to the actor
- * listening to it: another domain object, a contribution, or a plugin.
+ * listening to it: another domain object, a contribution, or a plugin. State
+ * and event subscriptions are separate arcs so each renders in its signal's
+ * colour and toggles independently.
  */
 export interface MapUse {
 	readonly key: string;
+	readonly signal: "event" | "state";
 	readonly domainId: string;
 	/** The domain object, or its mirror when subscribed from the window. */
 	readonly source: string;
@@ -112,7 +121,6 @@ export interface MapUse {
 	/** Plugin that owns the subscribing actor. */
 	readonly user: string;
 	readonly process: MapProcess;
-	readonly state: boolean;
 	readonly events: readonly string[];
 }
 
@@ -170,14 +178,18 @@ export function buildDomainMap(input: DomainMapInput): DomainMap {
 	const runs = (pluginId: string, process: MapProcess) =>
 		process === "main" ? runsIn.get(pluginId)?.main : runsIn.get(pluginId)?.window;
 
-	const domains: MapDomain[] = input.domains
-		.map((domain) => ({
-			...domain,
-			process: processOf(domain.home),
-			provided: input.isProvided(domain.id),
-		}))
-		.filter((domain) => domain.provided || input.includeUnprovided)
-		.sort((a, b) => a.process.localeCompare(b.process) || a.id.localeCompare(b.id));
+	const includeDomains = input.includeDomains ?? true;
+	const includeSubscriptions = input.includeSubscriptions ?? includeDomains;
+	const domains: MapDomain[] = includeDomains
+		? input.domains
+				.map((domain) => ({
+					...domain,
+					process: processOf(domain.home),
+					provided: input.isProvided(domain.id),
+				}))
+				.filter((domain) => domain.provided || input.includeUnprovided)
+				.sort((a, b) => a.process.localeCompare(b.process) || a.id.localeCompare(b.id))
+		: [];
 	const byId = new Map(domains.map((domain) => [domain.id, domain]));
 
 	const plugins = new Map<string, MapPlugin>();
@@ -195,64 +207,67 @@ export function buildDomainMap(input: DomainMapInput): DomainMap {
 	const mirrored = new Set<string>();
 
 	const selfPluginId = input.selfPluginId ?? DOMAIN_MAP_PLUGIN_ID;
-	for (const { process, domainId, subscriber, state, events } of input.subscriptions ?? []) {
-		if (subscriber.pluginId === selfPluginId) continue;
-		const domain = byId.get(domainId);
-		if (!domain) continue;
-		if (domain.process === "window" && process === "main") continue;
-		const viaMirror = domain.process === "main" && process === "window";
-		if (viaMirror) mirrored.add(domain.id);
-		place(process, subscriber.pluginId);
+	if (includeSubscriptions) {
+		for (const { process, domainId, subscriber, state, events } of input.subscriptions ?? []) {
+			if (subscriber.pluginId === selfPluginId) continue;
+			const domain = byId.get(domainId);
+			if (!domain) continue;
+			if (domain.process === "window" && process === "main") continue;
+			const viaMirror = domain.process === "main" && process === "window";
+			if (viaMirror) mirrored.add(domain.id);
+			place(process, subscriber.pluginId);
 
-		let targetKey: string;
-		if (subscriber.kind === "domain-object") {
-			targetKey = subscriber.id;
-		} else if (subscriber.kind === "contribution") {
-			targetKey = contributionKey(process, subscriber.pointId, subscriber.id);
-			if (!contributions.has(targetKey)) {
-				contributions.set(targetKey, {
-					key: targetKey,
-					id: subscriber.id,
-					pointId: subscriber.pointId,
-					pluginId: subscriber.pluginId,
-					process,
-				});
+			let targetKey: string;
+			if (subscriber.kind === "domain-object") {
+				targetKey = subscriber.id;
+			} else if (subscriber.kind === "contribution") {
+				targetKey = contributionKey(process, subscriber.pointId, subscriber.id);
+				if (!contributions.has(targetKey)) {
+					contributions.set(targetKey, {
+						key: targetKey,
+						id: subscriber.id,
+						pointId: subscriber.pointId,
+						pluginId: subscriber.pluginId,
+						process,
+					});
+				}
+			} else {
+				targetKey = pluginKey(process, subscriber.pluginId);
 			}
-		} else {
-			targetKey = pluginKey(process, subscriber.pluginId);
-		}
 
-		const key = `use:${process}:${subscriber.kind}:${targetKey}<${domain.id}`;
-		const existing = usesByKey.get(key);
-		if (existing) {
-			usesByKey.set(key, {
-				...existing,
-				state: existing.state || state,
-				events: [...new Set([...existing.events, ...events])].sort(),
-			});
-			continue;
+			const base = {
+				domainId: domain.id,
+				source: viaMirror ? mirrorKey(domain.id) : domain.id,
+				targetKind: subscriber.kind,
+				targetId: subscriber.id,
+				targetKey,
+				...(subscriber.kind === "contribution" ? { pointId: subscriber.pointId } : {}),
+				user: subscriber.pluginId,
+				process,
+			};
+
+			if (state) {
+				const key = `use:state:${process}:${subscriber.kind}:${targetKey}<${domain.id}`;
+				if (!usesByKey.has(key)) {
+					usesByKey.set(key, { ...base, key, signal: "state", events: [] });
+				}
+			}
+			if (events.length > 0) {
+				const key = `use:event:${process}:${subscriber.kind}:${targetKey}<${domain.id}`;
+				const existing = usesByKey.get(key);
+				const mergedEvents = existing
+					? [...new Set([...existing.events, ...events])].sort()
+					: [...new Set(events)].sort();
+				usesByKey.set(key, { ...base, key, signal: "event", events: mergedEvents });
+			}
 		}
-		usesByKey.set(key, {
-			key,
-			domainId: domain.id,
-			source: viaMirror ? mirrorKey(domain.id) : domain.id,
-			targetKind: subscriber.kind,
-			targetId: subscriber.id,
-			targetKey,
-			...(subscriber.kind === "contribution" ? { pointId: subscriber.pointId } : {}),
-			user: subscriber.pluginId,
-			process,
-			state,
-			events: [...events].sort(),
-		});
+		if (mirrored.size > 0) place("window", KERNEL);
 	}
-	if (mirrored.size > 0) place("window", KERNEL);
 
 	const points: MapPoint[] = [];
 	const feeds: MapFeed[] = [];
 	if (input.includePoints) {
 		for (const point of input.points) {
-			if (point.owner === KERNEL) continue;
 			const process: MapProcess =
 				point.process === "renderer"
 					? "window"
@@ -274,6 +289,15 @@ export function buildDomainMap(input: DomainMapInput): DomainMap {
 				const fromKey = place(from, contribution.pluginId);
 				feeds.push({ key: `feed:${fromKey}>${key}`, from: fromKey, point: key });
 			}
+		}
+	}
+
+	if (input.includeAllPlugins) {
+		place("main", KERNEL);
+		place("window", KERNEL);
+		for (const plugin of input.plugins) {
+			if (plugin.main) place("main", plugin.id);
+			if (plugin.web) place("window", plugin.id);
 		}
 	}
 
@@ -306,8 +330,8 @@ export type DeliverySignal =
 
 function matchesActivity(use: MapUse, activity?: DeliverySignal): boolean {
 	if (!activity) return true;
-	if (activity.kind === "state") return use.state;
-	return use.events.includes(activity.event);
+	if (activity.kind === "state") return use.signal === "state";
+	return use.signal === "event" && use.events.includes(activity.event);
 }
 
 export function deliveryOf(map: DomainMap, domainId: string, activity?: DeliverySignal): Delivery {
@@ -332,12 +356,10 @@ export function formatSubscriber(use: Pick<MapUse, "targetKind" | "targetId">): 
 	return `${use.targetId} (plugin)`;
 }
 
-/** Readable summary of what a subscription listens to (`state` and/or event names). */
-export function formatSignals(use: Pick<MapUse, "state" | "events">): string {
-	const parts: string[] = [];
-	if (use.state) parts.push("state");
-	parts.push(...use.events);
-	return parts.length > 0 ? parts.join(", ") : "none";
+/** Readable summary of what a subscription listens to (`state` or event names). */
+export function formatSignals(use: Pick<MapUse, "signal" | "events">): string {
+	if (use.signal === "state") return "state";
+	return use.events.length > 0 ? use.events.join(", ") : "none";
 }
 
 /** Live subscriptions on a domain object. */

@@ -14,10 +14,6 @@ on:
       linux_arm64:
         value: ${{ jobs.verified.outputs.linux_arm64 }}
     inputs:
-      secret_source:
-        description: Credential source selected for the release
-        type: string
-        required: true
       release_track:
         description: Publishable release track (preview or stable)
         required: true
@@ -41,12 +37,10 @@ on:
 
 jobs:
   mac_sts:
-    if: inputs.secret_source == 'sts'
     uses: ./.github/workflows/publish_macos_sts.yml
     permissions:
       contents: read
       id-token: write
-    secrets: inherit
     with:
       release_track: ${{ inputs.release_track }}
       release_version: ${{ inputs.release_version }}
@@ -54,12 +48,10 @@ jobs:
       generate_sbom: ${{ inputs.generate_sbom }}
 
   sentry_sts:
-    if: inputs.secret_source == 'sts'
     uses: ./.github/workflows/publish_sentry_sts.yml
     permissions:
       contents: read
       id-token: write
-    secrets: inherit
     with:
       release_track: ${{ inputs.release_track }}
       release_version: ${{ inputs.release_version }}
@@ -67,126 +59,9 @@ jobs:
       fail_fast: ${{ inputs.fail_fast }}
       generate_sbom: ${{ inputs.generate_sbom }}
 
-  publish:
-    if: inputs.secret_source == 'secret'
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: ${{ matrix.timeout_minutes }}
-    environment: ${{ inputs.release_track == 'stable' && 'production' || 'preview' }}
-    permissions:
-      id-token: write
-      contents: read
-    outputs:
-      mac: ${{ matrix.target == 'mac' && steps.packages.outputs.pin || '' }}
-      windows: ${{ matrix.target == 'windows' && steps.packages.outputs.pin || '' }}
-      windows_arm64: ${{ matrix.target == 'windows-arm64' && steps.packages.outputs.pin || '' }}
-      linux: ${{ matrix.target == 'linux' && steps.packages.outputs.pin || '' }}
-      linux_arm64: ${{ matrix.target == 'linux-arm64' && steps.packages.outputs.pin || '' }}
-    strategy:
-      fail-fast: ${{ inputs.fail_fast }}
-      # `target` names the uploaded artifact; `os` selects per-OS setup steps.
-      # Forge builds for the runner's own arch, so each arch needs a native runner.
-      matrix:
-        include:
-          - target: mac
-            os: mac
-            runner: blacksmith-6vcpu-macos-latest
-            timeout_minutes: 90
-          - target: windows
-            os: windows
-            runner: blacksmith-8vcpu-windows-2025
-            timeout_minutes: 60
-          - target: windows-arm64
-            os: windows
-            runner: windows-11-vs2026-arm
-            timeout_minutes: 90
-          - target: linux
-            os: linux
-            runner: blacksmith-4vcpu-ubuntu-2404
-            timeout_minutes: 60
-          - target: linux-arm64
-            os: linux
-            runner: blacksmith-4vcpu-ubuntu-2404-arm
-            timeout_minutes: 60
-    env:
-      RELEASE_TRACK: ${{ inputs.release_track }}
-      RELEASE_VERSION: ${{ inputs.release_version }}
-      PREVIEW_BUILD_TIME: ${{ inputs.preview_build_time }}
-      UPDATE_PUBLISH_URL: ${{ vars.UPDATE_PUBLISH_URL }}
-      UPDATE_PUBLISH_URL_PREVIEW: ${{ vars.UPDATE_PUBLISH_URL_PREVIEW }}
-      UPDATE_PUBLISH_URL_STABLE: ${{ vars.UPDATE_PUBLISH_URL_STABLE }}
-      UPDATE_S3_BUCKET: ${{ vars.UPDATE_S3_BUCKET }}
-      AZURE_KEY_VAULT_URI: ${{ secrets.AZURE_KEY_VAULT_URI }}
-      AZURE_CERT_NAME: ${{ secrets.AZURE_CERT_NAME }}
-      SENTRY_ORG: ${{ vars.SENTRY_ORG }}
-      # Service IDs for official builds (see docs/releases.md); not committed.
-      VITE_SENTRY_DSN: ${{ vars.VITE_SENTRY_DSN }}
-      VITE_BRIDGE_SENTRY_DSN: ${{ vars.VITE_BRIDGE_SENTRY_DSN }}
-      VITE_LAUNCHDARKLY_CLIENT_SIDE_ID: ${{ vars.VITE_LAUNCHDARKLY_CLIENT_SIDE_ID }}
-      VITE_POSTHOG_KEY: ${{ vars.VITE_POSTHOG_KEY }}
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Require service configuration
-        uses: ./.github/actions/require-service-config
-
-      - name: Setup Node and pnpm
-        uses: ./.github/actions/setup-node-pnpm
-        with:
-          pnpm-cache: "false"
-
-      - name: Install Linux maker prerequisites
-        if: matrix.os == 'linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install --yes build-essential fakeroot libsecret-1-dev pkg-config rpm
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-
-      - name: Align release package versions
-        run: pnpm --filter @kilo-desktop/desktop exec tsx config/desktop-version.ts
-
-      - name: Refresh release lockfile
-        run: pnpm install --lockfile-only --ignore-scripts
-
-      - uses: ./.github/actions/cache-electron-rebuild
-
-      - name: Setup macOS code signing
-        if: matrix.os == 'mac'
-        uses: ./.github/actions/setup-macos-codesign
-        with:
-          certificate_base64: ${{ secrets.OSX_BUILD_CERTIFICATE_BASE64 }}
-          certificate_password: ${{ secrets.OSX_P12_PASSWORD }}
-          notarization_key: ${{ secrets.OSX_NOTARIZATION_KEY }}
-          notarization_key_id: ${{ secrets.OSX_NOTARIZATION_KEY_ID }}
-          notarization_key_issuer: ${{ secrets.OSX_NOTARIZATION_KEY_ISSUER }}
-
-      - name: Setup Windows code signing
-        if: matrix.os == 'windows'
-        uses: ./.github/actions/setup-windows-codesign
-        with:
-          client_id: ${{ secrets.AZURE_CLIENT_ID }}
-          tenant_id: ${{ secrets.AZURE_TENANT_ID }}
-          subscription_id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
-          key_vault_uri: ${{ secrets.AZURE_KEY_VAULT_URI }}
-          cert_name: ${{ secrets.AZURE_CERT_NAME }}
-
-      - name: Build release candidate
-        env:
-          # Only this step uploads source maps.
-          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
-        run: pnpm --filter @kilo-desktop/desktop run publish -- --dry-run
-
-      - uses: ./.github/actions/archive-release-packages
-        id: packages
-        with:
-          target: ${{ matrix.target }}
-          generate-sbom: ${{ inputs.generate_sbom }}
-
   smoke_mac:
-    needs: [mac_sts, publish]
-    if: ${{ !cancelled() && (needs.mac_sts.outputs.mac || needs.publish.outputs.mac) != '' }}
+    needs: [mac_sts]
+    if: ${{ !cancelled() && needs.mac_sts.outputs.mac != '' }}
     uses: ./.github/workflows/smoke_release_candidate.yml
     permissions:
       actions: read
@@ -194,11 +69,11 @@ jobs:
     with:
       runner: blacksmith-6vcpu-macos-latest
       release_track: ${{ inputs.release_track }}
-      artifact_pin: ${{ needs.mac_sts.outputs.mac || needs.publish.outputs.mac }}
+      artifact_pin: ${{ needs.mac_sts.outputs.mac }}
 
   smoke_windows:
-    needs: [sentry_sts, publish]
-    if: ${{ !cancelled() && (needs.sentry_sts.outputs.windows || needs.publish.outputs.windows) != '' }}
+    needs: [sentry_sts]
+    if: ${{ !cancelled() && needs.sentry_sts.outputs.windows != '' }}
     uses: ./.github/workflows/smoke_release_candidate.yml
     permissions:
       actions: read
@@ -206,11 +81,11 @@ jobs:
     with:
       runner: blacksmith-8vcpu-windows-2025
       release_track: ${{ inputs.release_track }}
-      artifact_pin: ${{ needs.sentry_sts.outputs.windows || needs.publish.outputs.windows }}
+      artifact_pin: ${{ needs.sentry_sts.outputs.windows }}
 
   smoke_windows_arm64:
-    needs: [sentry_sts, publish]
-    if: ${{ !cancelled() && (needs.sentry_sts.outputs.windows_arm64 || needs.publish.outputs.windows_arm64) != '' }}
+    needs: [sentry_sts]
+    if: ${{ !cancelled() && needs.sentry_sts.outputs.windows_arm64 != '' }}
     uses: ./.github/workflows/smoke_release_candidate.yml
     permissions:
       actions: read
@@ -218,10 +93,10 @@ jobs:
     with:
       runner: windows-11-vs2026-arm
       release_track: ${{ inputs.release_track }}
-      artifact_pin: ${{ needs.sentry_sts.outputs.windows_arm64 || needs.publish.outputs.windows_arm64 }}
+      artifact_pin: ${{ needs.sentry_sts.outputs.windows_arm64 }}
 
   verified:
-    needs: [mac_sts, sentry_sts, publish, smoke_mac, smoke_windows, smoke_windows_arm64]
+    needs: [mac_sts, sentry_sts, smoke_mac, smoke_windows, smoke_windows_arm64]
     if: ${{ !cancelled() }}
     runs-on: blacksmith-2vcpu-ubuntu-2404
     permissions: {}
@@ -235,11 +110,11 @@ jobs:
       - name: Select tested pins from the package jobs
         id: pins
         env:
-          MAC: ${{ needs.smoke_mac.result == 'success' && (needs.mac_sts.outputs.mac || needs.publish.outputs.mac) || '' }}
-          WINDOWS: ${{ needs.smoke_windows.result == 'success' && (needs.sentry_sts.outputs.windows || needs.publish.outputs.windows) || '' }}
-          WINDOWS_ARM64: ${{ needs.smoke_windows_arm64.result == 'success' && (needs.sentry_sts.outputs.windows_arm64 || needs.publish.outputs.windows_arm64) || '' }}
-          LINUX: ${{ needs.sentry_sts.outputs.linux || needs.publish.outputs.linux }}
-          LINUX_ARM64: ${{ needs.sentry_sts.outputs.linux_arm64 || needs.publish.outputs.linux_arm64 }}
+          MAC: ${{ needs.smoke_mac.result == 'success' && needs.mac_sts.outputs.mac || '' }}
+          WINDOWS: ${{ needs.smoke_windows.result == 'success' && needs.sentry_sts.outputs.windows || '' }}
+          WINDOWS_ARM64: ${{ needs.smoke_windows_arm64.result == 'success' && needs.sentry_sts.outputs.windows_arm64 || '' }}
+          LINUX: ${{ needs.sentry_sts.outputs.linux }}
+          LINUX_ARM64: ${{ needs.sentry_sts.outputs.linux_arm64 }}
         run: |
           printf 'mac=%s\nwindows=%s\nwindows_arm64=%s\nlinux=%s\nlinux_arm64=%s\n' \
             "$MAC" "$WINDOWS" "$WINDOWS_ARM64" "$LINUX" "$LINUX_ARM64" >> "$GITHUB_OUTPUT"

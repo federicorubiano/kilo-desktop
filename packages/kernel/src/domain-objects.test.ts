@@ -107,12 +107,12 @@ function host(activate: (sdk: PluginSdk) => void = provideCounter) {
 			domainObjects: [Counter, Guarded, Clipboard, Vault],
 			objectTypes: [CounterItem],
 		},
-		entry: { activate },
+		entry: { register: activate },
 	});
 }
 
 function guest(id: string, manifest: Record<string, unknown> = {}) {
-	return testPlugin(id, { manifest, entry: { activate: () => {} } });
+	return testPlugin(id, { manifest, entry: { register: () => {} } });
 }
 
 describe("domain registry — in process", () => {
@@ -508,7 +508,7 @@ describe("actor-scoped domain objects and subscription tracking", () => {
 					},
 					definitions: { domainObjects: [Mirror] },
 					entry: {
-						activate(sdk) {
+						register(sdk) {
 							sdk.domainObjects.provide(Mirror, (ctx) => ({
 								initialState: { total: 0, lastBumped: null },
 								methods: {
@@ -580,7 +580,7 @@ describe("actor-scoped domain objects and subscription tracking", () => {
 					},
 					definitions: { domainObjects: [Mirror] },
 					entry: {
-						activate(sdk) {
+						register(sdk) {
 							expect(() =>
 								sdk.domainObjects.provide(Mirror, (ctx) => ({
 									initialState: { total: 0, lastBumped: null },
@@ -613,7 +613,7 @@ describe("actor-scoped domain objects and subscription tracking", () => {
 					manifest: { domainObjects: [{ id: "mirror", home: "main" }] },
 					definitions: { domainObjects: [Mirror] },
 					entry: {
-						activate(sdk) {
+						register(sdk) {
 							try {
 								sdk.domainObjects.provide(Mirror, (ctx) => {
 									void ctx.state;
@@ -654,7 +654,7 @@ describe("actor-scoped domain objects and subscription tracking", () => {
 						extensionPoints: [ToolPoint],
 					},
 					entry: {
-						activate: (sdk) => {
+						register: (sdk) => {
 							provideCounter(sdk);
 						},
 					},
@@ -665,7 +665,7 @@ describe("actor-scoped domain objects and subscription tracking", () => {
 						contributes: { extensions: { [ToolPoint.id]: [{ id: "watch" }] } },
 					},
 					entry: {
-						activate(sdk) {
+						register(sdk) {
 							unimplement = sdk.extensions.implementWith(ToolPoint, "watch", (ctx) => {
 								ctx.onDispose(() => void disposed.push("watch"));
 								ctx.domainObjects.get(Counter)?.on("bumped", () => {});
@@ -710,7 +710,7 @@ describe("actor-scoped domain objects and subscription tracking", () => {
 					},
 					definitions: { domainObjects: [Mirror] },
 					entry: {
-						activate(sdk) {
+						register(sdk) {
 							sdk.domainObjects.provide(Mirror, (ctx) => ({
 								initialState: { total: 0, lastBumped: null },
 								methods: { bumpSource: () => 0 },
@@ -734,7 +734,7 @@ describe("actor-scoped domain objects and subscription tracking", () => {
 						domainObjects: [Counter, Guarded, Clipboard, Vault],
 						objectTypes: [CounterItem],
 					},
-					entry: { activate: () => {} },
+					entry: { register: () => {} },
 				}),
 			],
 		});
@@ -756,7 +756,7 @@ describe("actor-scoped domain objects and subscription tracking", () => {
 				testPlugin("acme.guest", {
 					manifest: { main: "main.js" },
 					entry: {
-						activate(sdk) {
+						register(sdk) {
 							sdk.domainObjects.track(Counter, {
 								added(handle) {
 									result = handle.methods.increment({ by: 3 });
@@ -796,7 +796,7 @@ describe("actor-scoped domain objects and subscription tracking", () => {
 				testPlugin("acme.guest", {
 					manifest: { main: "main.js" },
 					entry: {
-						activate(sdk) {
+						register(sdk) {
 							let stopState: (() => void) | undefined;
 							let stopEvent: (() => void) | undefined;
 							sdk.domainObjects.track(Counter, {

@@ -267,7 +267,7 @@ describe("update-ready notice on its own", () => {
 	it("renders through the sidebar-notice point without the shell's window", async () => {
 		cleanup();
 		const host = await createPluginHost(
-			[{ manifest, definitions: SHELL_DEFINITIONS, web: { activate: activateUpdates } }],
+			[{ manifest, definitions: SHELL_DEFINITIONS, web: { register: activateUpdates } }],
 			{ host: { desktop: true } },
 		);
 		try {
@@ -286,7 +286,7 @@ describe("update-ready notice on its own", () => {
 	it("opens the download itself where there is no settings page to open", async () => {
 		cleanup();
 		const host = await createPluginHost(
-			[{ manifest, definitions: SHELL_DEFINITIONS, web: { activate: activateUpdates } }],
+			[{ manifest, definitions: SHELL_DEFINITIONS, web: { register: activateUpdates } }],
 			{ host: { desktop: true } },
 		);
 		try {

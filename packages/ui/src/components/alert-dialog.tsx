@@ -40,13 +40,16 @@ function AlertDialogContent({
 	ref,
 	className,
 	size = "default",
+	container,
 	...props
 }: AlertDialogPrimitive.Popup.Props & {
 	size?: "default" | "sm";
+	// local: portal container, for dialogs opened inside a layered surface (not in stock).
+	container?: AlertDialogPrimitive.Portal.Props["container"] | undefined;
 }) {
 	const popupRef = useModalLayerRef(ref);
 	return (
-		<AlertDialogPortal>
+		<AlertDialogPortal container={container}>
 			<AlertDialogOverlay />
 			<AlertDialogPrimitive.Popup
 				ref={popupRef}

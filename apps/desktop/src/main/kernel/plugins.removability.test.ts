@@ -2,7 +2,7 @@
 // leaves the app booting. Boots the main kernel with every bundled plugin's
 // real main entry except the removed one (and plugins that `require` it),
 // with a renderer kernel holding the same manifests, and checks every
-// remaining plugin activates. Services are not started (that needs the
+// remaining plugin activates. Daemons are not started (that needs the
 // window and spawns real processes); the browser-side half is
 // apps/web/src/kernel/removability.app.test.tsx.
 import { mkdtemp, rm } from "node:fs/promises";
@@ -95,7 +95,13 @@ function expectBooted({ pair, errors }: Awaited<ReturnType<typeof boot>>, expect
 // Every plugin's real main entry per case.
 describe("bundled plugins in main", () => {
 	it("boot together", async () => {
-		expectBooted(await boot(BUNDLED_PLUGINS, []), BUNDLED_PLUGINS.length);
+		const result = await boot(BUNDLED_PLUGINS, []);
+		expectBooted(result, BUNDLED_PLUGINS.length);
+		// Plugins are assembly-only delivery trucks: live subscriptions belong to domain objects or contributions.
+		const pluginLevel = result.pair.main.domainObjects
+			.subscriptions()
+			.filter((sub) => sub.subscriber.kind === "plugin" && sub.subscriber.pluginId !== "kernel");
+		expect(pluginLevel).toEqual([]);
 	});
 
 	it.each(pluginRemovals(BUNDLED_PLUGINS))(

@@ -59,7 +59,7 @@ describe("kernel boot (browser mode)", () => {
 			],
 			webEntries: {
 				"acme.keys": definePlugin({
-					activate: (sdk) => {
+					register: (sdk) => {
 						sdk.extensions.implement(KernelCommand, "go", run);
 					},
 				}),
@@ -90,7 +90,7 @@ describe("kernel boot (browser mode)", () => {
 			],
 			webEntries: {
 				"acme.keys": definePlugin({
-					activate: (sdk) => {
+					register: (sdk) => {
 						sdk.extensions.implement(KernelCommand, "go", run);
 					},
 				}),

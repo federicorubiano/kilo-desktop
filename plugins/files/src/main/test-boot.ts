@@ -131,7 +131,7 @@ function fakeWorkSessions(
 		});
 
 	const entry: PluginEntry = definePlugin({
-		activate(sdk) {
+		register(sdk) {
 			if (!options.withoutWorkspaces) {
 				sdk.domainObjects.provide(Workspaces, () => ({
 					initialState: {
@@ -238,7 +238,7 @@ function vcsContribution(status: VcsImplementation["status"]) {
 	return testPlugin("test.vcs", {
 		manifest: { contributes: { extensions: { "kilo.work-sessions/vcs": [{ id: "git" }] } } },
 		entry: {
-			activate: (sdk) => {
+			register: (sdk) => {
 				sdk.extensions.implement(Vcs, "git", { status } as unknown as VcsImplementation);
 			},
 		},
@@ -266,7 +266,7 @@ export async function bootFilesMain(options: BootOptions = {}) {
 						{
 							manifest: coreManifest,
 							definitions: CORE_DEFINITIONS,
-							entry: definePlugin({ activate() {} }),
+							entry: definePlugin({ register() {} }),
 						},
 					]),
 			...(options.withoutWorkSessions ? [] : [workSessions.registration]),

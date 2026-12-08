@@ -35,6 +35,21 @@ export interface RecordedRequest {
 const encodeCursor = (id: string) => btoa(JSON.stringify({ id }));
 const decodeCursor = (cursor: string) => (JSON.parse(atob(cursor)) as { id: string }).id;
 
+/** A `session.error` as kilo.core reads it: the name and message it shows, without a stack. */
+function chatError(error: unknown): { name: string; message: string } | undefined {
+	if (!error || typeof error !== "object") return undefined;
+	const record = error as { name?: unknown; message?: unknown; data?: { message?: unknown } };
+	const name = typeof record.name === "string" ? record.name : undefined;
+	if (!name || name === "MessageAbortedError") return undefined;
+	const message =
+		typeof record.data?.message === "string"
+			? record.data.message
+			: typeof record.message === "string"
+				? record.message
+				: name;
+	return { name, message };
+}
+
 const json = (value: unknown, status = 200) =>
 	new Response(JSON.stringify(value), { status, headers: { "content-type": "application/json" } });
 
@@ -168,6 +183,9 @@ export class FakeKiloServer {
 	/** What `/session/status` reports: sessions that aren't idle, by id. */
 	#statuses = new Map<string, unknown>();
 
+	/** Each chat's latest `session.error`, as kilo.core keeps it on the chat's activity. */
+	#lastErrors = new Map<string, { name: string; message: string }>();
+
 	addChat(chat: Omit<FakeChat, "messages"> & { messages?: FakeMessage[] }): FakeChat {
 		const stored = { ...chat, messages: chat.messages ?? [] };
 		this.chats.set(chat.id, stored);
@@ -194,6 +212,10 @@ export class FakeKiloServer {
 		if (type === "session.idle" && typeof properties.sessionID === "string") {
 			this.#statuses.delete(properties.sessionID);
 		}
+		if (type === "session.error" && typeof properties.sessionID === "string") {
+			const error = chatError(properties.error);
+			if (error) this.#lastErrors.set(properties.sessionID, error);
+		}
 		for (const listener of this.#statusListeners) listener();
 		const data = `data: ${JSON.stringify({ directory, payload: { type, properties } })}\n\n`;
 		for (const stream of this.#streams) stream.enqueue(this.#encoder.encode(data));
@@ -204,6 +226,16 @@ export class FakeKiloServer {
 	/** Whether the chat is working, as `/session/status` reports it. */
 	isBusy(chatId: string): boolean {
 		return this.#statuses.has(chatId);
+	}
+
+	/** The chat's latest `session.error`, as kilo.core records it on the chat's activity. */
+	lastError(chatId: string): { name: string; message: string } | undefined {
+		return this.#lastErrors.get(chatId);
+	}
+
+	/** Forgets it, as kilo.core does when the chat's next turn starts. */
+	clearLastError(chatId: string): void {
+		this.#lastErrors.delete(chatId);
 	}
 
 	/**
@@ -354,6 +386,14 @@ export class FakeKiloServer {
 		}
 		if (action === "prompt_async") {
 			if (this.failPrompts) return json({ message: "The model is overloaded" }, 500);
+			if (this.promptSessionError !== undefined) {
+				const error = this.promptSessionError;
+				setTimeout(
+					() => this.emit("session.error", { sessionID: chat.id, error }, chat.directory),
+					20,
+				);
+				return new Response(null, { status: 204 });
+			}
 			this.#accept(chat, recorded.body as { parts?: Record<string, unknown>[] });
 			return new Response(null, { status: 204 });
 		}
@@ -430,6 +470,13 @@ export class FakeKiloServer {
 
 	/** Whether prompts fail, as when the server rejects them. */
 	failPrompts = false;
+
+	/**
+	 * The `session.error` Kilo publishes for each accepted prompt instead of
+	 * running it, with no idle after it: what it does when it has no model to
+	 * run the prompt with.
+	 */
+	promptSessionError: unknown = undefined;
 
 	/** Whether reverts fail, as when the session is busy. */
 	failReverts = false;

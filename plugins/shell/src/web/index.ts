@@ -16,7 +16,7 @@ import { activateWorkStyleStep } from "./work-style";
  * which every other area's UI reads.
  */
 export const shellWebEntry = definePlugin({
-	activate(sdk) {
+	register(sdk) {
 		const windowCtx = activateFrame(sdk);
 		activateSettings(sdk);
 		activateUpdates(sdk);

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { page } from "vitest/browser";
 
-import { KernelService } from "@kilo-desktop/kernel";
+import { KernelDaemon } from "@kilo-desktop/kernel";
 import { SettingsSection } from "@kilo-desktop/plugin-shell/contracts";
 
 import { agentServer, contributor, openDiagnostics, pluginsHost } from "../test/diagnostics";
@@ -217,8 +217,8 @@ describe("diagnostics inspector — kinds of point", () => {
 
 	it("tells where a contribution is implemented", async () => {
 		const { main } = await openDiagnostics();
-		main.sdkFor("acme.server").extensions.implement(KernelService, "daemon", { start: () => {} });
-		await openFromPlugin("acme.server", "kernel/service");
+		main.sdkFor("acme.server").extensions.implement(KernelDaemon, "daemon", { start: () => {} });
+		await openFromPlugin("acme.server", "kernel/daemon");
 
 		await page.getByRole("button", { name: "Show details for acme.server/daemon" }).click();
 		await expect

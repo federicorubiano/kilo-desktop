@@ -12,7 +12,7 @@ interface SavedGreetings extends GreetingsState, Record<string, unknown> {}
  * `sdk` is removed when the plugin deactivates.
  */
 export const helloMainEntry = definePlugin({
-	activate(sdk) {
+	register(sdk) {
 		sdk.domainObjects.provide(Greetings, (ctx) => {
 			const store = mainHost(ctx).storage.kv<SavedGreetings>({
 				namespace: "greetings",

@@ -51,7 +51,7 @@ function localInferenceStandIn(
 		manifest: localInferenceManifest,
 		definitions: LOCAL_INFERENCE_DEFINITIONS,
 		entry: definePlugin({
-			activate(sdk) {
+			register(sdk) {
 				const unused = () => Promise.reject(new KernelError("UNAVAILABLE", "Not in this test."));
 				const methods: Record<string, unknown> = Object.fromEntries(
 					Object.keys(ModelServer.methods).map((name) => [name, unused]),

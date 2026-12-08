@@ -116,13 +116,16 @@ async function main(): Promise<void> {
 		items: extractReleaseNoteItems(bodyMarkdown),
 	};
 
-	const [existingReleaseId, stagedAssets] = await Promise.all([
-		upsertGithubRelease(repository, token, {
+	// Assets only ever land on a draft. The workflow publishes the draft after the
+	// last asset (binaries, SBOMs) and the update feeds are in place, because
+	// GitHub immutable releases freeze a published release's tag and assets.
+	const [draftRelease, stagedAssets] = await Promise.all([
+		upsertDraftGithubRelease(repository, token, {
 			tag,
 			name,
 			body: bodyMarkdown,
 			sha: required("GITHUB_SHA"),
-			...releaseFlags,
+			prerelease: releaseFlags.prerelease,
 		}),
 		stageGithubAssets(artifactFiles),
 	]);
@@ -150,22 +153,29 @@ async function main(): Promise<void> {
 		version,
 		workingDirectory,
 	});
-	if (existingReleaseId !== null) {
-		await reconcileReleaseSboms(repository, token, existingReleaseId, version, publishedPlatforms);
+	if (draftRelease.existed) {
+		await reconcileReleaseSboms(repository, token, draftRelease.id, version, publishedPlatforms);
 	}
-	await writeReleaseTagOutput(tag, process.env);
+	await writeReleaseOutputs(
+		{ tag, releaseId: draftRelease.id, makeLatest: releaseFlags.makeLatest },
+		process.env,
+	);
 }
 
 /**
- * Exposes the tag as a job output so later jobs (attach-sbom) take it from this
- * trusted job instead of from artifacts an untrusted job could have written.
+ * Exposes the tag, draft release id, and latest flag as job outputs so the
+ * jobs that attach SBOMs and publish the draft take them from this trusted job
+ * instead of from artifacts an untrusted job could have written.
  */
-export async function writeReleaseTagOutput(
-	tag: string,
+export async function writeReleaseOutputs(
+	outputs: { readonly tag: string; readonly releaseId: number; readonly makeLatest: boolean },
 	environment: { readonly GITHUB_OUTPUT?: string },
 ): Promise<void> {
 	if (!environment.GITHUB_OUTPUT) return;
-	await appendFile(environment.GITHUB_OUTPUT, `tag=${tag}\n`);
+	await appendFile(
+		environment.GITHUB_OUTPUT,
+		`tag=${outputs.tag}\nrelease_id=${outputs.releaseId}\nmake_latest=${outputs.makeLatest}\n`,
+	);
 }
 
 async function findPreviousPublishedTrackTag(
@@ -175,13 +185,13 @@ async function findPreviousPublishedTrackTag(
 	currentTag: string,
 ): Promise<string | undefined> {
 	const tags: string[] = [];
+	const releaseListSchema = z.array(z.object({ tag_name: z.string(), draft: z.boolean() }));
 	for (let page = 1; page <= 10; page += 1) {
-		const releases = await githubJson<Array<{ tag_name: string }>>(
-			repository,
-			token,
-			`/releases?per_page=100&page=${page}`,
+		const releases = releaseListSchema.parse(
+			await githubJson(repository, token, `/releases?per_page=100&page=${page}`),
 		);
-		tags.push(...releases.map((release) => release.tag_name));
+		// A draft has no tag ref yet, so it cannot be a base for generated notes.
+		tags.push(...releases.filter((release) => !release.draft).map((release) => release.tag_name));
 		const match = findPreviousTrackTag(tags, track, currentTag);
 		if (match) return match;
 		if (releases.length < 100) return undefined;
@@ -189,7 +199,43 @@ async function findPreviousPublishedTrackTag(
 	return undefined;
 }
 
-async function upsertGithubRelease(
+const releaseStateSchema = z.object({ id: z.number().int().positive(), draft: z.boolean() });
+const releaseListEntrySchema = releaseStateSchema.extend({ tag_name: z.string() });
+
+async function findGithubReleaseByTag(
+	repository: string,
+	token: string,
+	tag: string,
+): Promise<z.infer<typeof releaseStateSchema> | null> {
+	const published = releaseStateSchema.nullable().parse(
+		await githubJson(repository, token, `/releases/tags/${encodeURIComponent(tag)}`, {
+			allowNotFound: true,
+		}),
+	);
+	if (published) return published;
+
+	// GET /releases/tags/{tag} returns 404 for drafts because a draft has no
+	// published tag ref yet; fall back to the release list, where drafts appear first.
+	const releaseListSchema = z.array(releaseListEntrySchema);
+	for (let page = 1; page <= 10; page += 1) {
+		const releases = releaseListSchema.parse(
+			// Pages are read in order until the draft is found or a short page ends the listing.
+			// react-doctor-disable-next-line react-doctor/async-await-in-loop
+			await githubJson(repository, token, `/releases?per_page=100&page=${page}`),
+		);
+		const match = releases.find((release) => release.tag_name === tag);
+		if (match) return match;
+		if (releases.length < 100) return null;
+	}
+	return null;
+}
+
+/**
+ * Creates the release as a draft, or edits the draft a retry found. Nothing is
+ * written to a release that already published: immutable releases freeze its tag
+ * and assets, so new, replaced, and removed assets all have to happen earlier.
+ */
+export async function upsertDraftGithubRelease(
 	repository: string,
 	token: string,
 	input: {
@@ -198,32 +244,30 @@ async function upsertGithubRelease(
 		body: string;
 		sha: string;
 		prerelease: boolean;
-		makeLatest: boolean;
 	},
-): Promise<number | null> {
-	const existing = z
-		.object({ id: z.number().int().positive() })
-		.nullable()
-		.parse(
-			await githubJson(repository, token, `/releases/tags/${encodeURIComponent(input.tag)}`, {
-				allowNotFound: true,
-			}),
+): Promise<{ readonly id: number; readonly existed: boolean }> {
+	const existing = await findGithubReleaseByTag(repository, token, input.tag);
+	if (existing && !existing.draft) {
+		throw new Error(
+			`Release ${input.tag} is already published, and immutable releases cannot accept new, replaced, or removed assets. Publish a new version instead of retrying this one.`,
 		);
+	}
 	const body = {
 		tag_name: input.tag,
 		target_commitish: input.sha,
 		name: input.name,
 		body: input.body,
-		draft: false,
+		draft: true,
 		prerelease: input.prerelease,
-		make_latest: input.makeLatest ? "true" : "false",
 	};
 	const write = getGithubReleaseWrite(existing?.id ?? null);
-	await githubJson(repository, token, write.endpoint, {
-		method: write.method,
-		body,
-	});
-	return existing?.id ?? null;
+	const saved = releaseStateSchema.parse(
+		await githubJson(repository, token, write.endpoint, {
+			method: write.method,
+			body,
+		}),
+	);
+	return { id: saved.id, existed: existing !== null };
 }
 
 const releaseAssetsSchema = z.array(
@@ -237,6 +281,14 @@ export async function reconcileReleaseSboms(
 	version: string,
 	publishedPlatforms: readonly string[],
 ): Promise<void> {
+	const { draft } = z
+		.object({ draft: z.boolean() })
+		.parse(await githubJson(repository, token, `/releases/${releaseId}`));
+	if (!draft) {
+		throw new Error(
+			`Release ${releaseId} is already published, and immutable releases cannot drop assets. Reconciling SBOMs has to happen before publication.`,
+		);
+	}
 	const prefix = `kilo-desktop_${version}_`;
 	const managedSbom = /^((?:darwin|win32|linux)-(?:x64|arm64))\.sbom\.(?:cyclonedx|spdx)\.json$/;
 	const staleIds: number[] = [];

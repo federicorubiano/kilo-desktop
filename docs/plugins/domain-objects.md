@@ -96,7 +96,7 @@ your own storage (`mainHost(ctx).storage.kv`), as the
 [example](../../examples/hello-plugin) does.
 
 For imperative contributions (`kernel/command`, `kilo.core/tool`,
-`kernel/service`, etc.) that subscribe to domain objects, use
+`kernel/daemon`, etc.) that subscribe to domain objects, use
 `sdk.extensions.implementWith(Point, id, (ctx) => impl)` so subscriptions are
 attributed to the contribution and disposed when it is unbound. React
 contributions rendered through `RenderContribution` receive a
@@ -245,7 +245,7 @@ target (both from `@kilo-desktop/kernel/web`).
 The kernel provides `kernel/app` (phase, version, quit), `kernel/plugins`
 (states, issues, and turning plugins on or off from the next launch —
 `plugins` permission),
-`kernel/services` (status, `ensureStarted`, `restart`), `kernel/windows`
+`kernel/daemons` (status, `ensureStarted`, `restart`), `kernel/windows`
 (object type `kernel/window`), `kernel/system` (suspend / resume, online),
 `kernel/keybindings`, `kernel/domain-objects` and `kernel/extensions`
 (introspection for developer tooling), the product vocabulary below, and the
@@ -258,11 +258,11 @@ permissioned host primitives listed in the
 The kernel names these so no plugin has to depend on the vendors behind
 them. Vendors plug in from above:
 
-| Domain object      | Filled by                                                                                       | Use it to                                                                                                                                                  |
-| ------------------ | ----------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `kernel/identity`  | `kernel/identity-provider` (exclusive: the primary account), `kernel/linked-account` (additive) | Read who the user is: `{ primary, linked }`, each an account (`id`, `email`, `name`, `organization`, `attributes`) with the contribution it came from.     |
-| `kernel/flags`     | `kernel/flag` (declarations, from manifests), `kernel/flag-source` (exclusive: the evaluator)   | Read a flag (`lookup(id)`), or gate on the `kernel/flag:<id>` context key. Without a source every flag has its declared default; host overrides win.       |
-| `kernel/telemetry` | `kernel/telemetry-event` (declarations, from manifests), `kernel/telemetry-sink` (additive)     | `track({ event, data })` with the id of an event your manifest declares. Nothing is sent without consent (`kernel/data-collection`); sinks never fail you. |
+| Domain object      | Filled by                                                                                       | Use it to                                                                                                                                                                                                                                                                       |
+| ------------------ | ----------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `kernel/identity`  | `kernel/identity-provider` (exclusive: the primary account), `kernel/linked-account` (additive) | Read who the user is: `{ primary, linked }`, each an account (`id`, `email`, `name`, `organization`, `attributes`) with the contribution it came from.                                                                                                                          |
+| `kernel/flags`     | `kernel/flag` (declarations, from manifests), `kernel/flag-source` (exclusive: the evaluator)   | Read a flag (`lookup(id)`), or gate on the `kernel/flag:<id>` context key. Without a source every flag has its declared default; host overrides win. The active source is identified after initial plugin activation; clean up its client in the owning plugin's `stop()` hook. |
+| `kernel/telemetry` | `kernel/telemetry-event` (declarations, from manifests), `kernel/telemetry-sink` (additive)     | `track({ event, data })` with the id of an event your manifest declares. Nothing is sent without consent (`kernel/data-collection`); sinks never fail you. Flush buffered events in the owning plugin's `stop()` hook.                                                          |
 
 ```jsonc
 "contributes": {

@@ -40,7 +40,7 @@ async function boot() {
 				manifest: workSessionsManifest,
 				definitions: WORK_SESSIONS_DEFINITIONS,
 				entry: definePlugin({
-					activate(sdk) {
+					register(sdk) {
 						panes = sdk.domainObjects.provide(Panes, () => ({
 							initialState: {
 								byWorkSession: {
@@ -64,7 +64,7 @@ async function boot() {
 		],
 		renderer: [
 			{ manifest: workSessionsManifest, definitions: WORK_SESSIONS_DEFINITIONS },
-			{ manifest, definitions: FILES_DEFINITIONS, entry: definePlugin({ activate() {} }) },
+			{ manifest, definitions: FILES_DEFINITIONS, entry: definePlugin({ register() {} }) },
 		],
 	});
 	pairs.push(pair);

@@ -50,7 +50,7 @@ import { definePlugin } from "@kilo-desktop/kernel";
 import { SettingsSection } from "@kilo-desktop/plugin-shell/contracts";
 
 export const helloWebEntry = definePlugin({
-	activate(sdk) {
+	register(sdk) {
 		sdk.extensions.implement(SettingsSection, "hello", { component: HelloSettings });
 	},
 });

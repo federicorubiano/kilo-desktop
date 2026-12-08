@@ -35,6 +35,7 @@ import {
 	isEnvironmentSourced,
 } from "./ai-provider-rows";
 import { CustomProviderForm } from "./CustomProviderDialog";
+import { supportsPlainApiKeyEdit } from "./provider-auth";
 import { ProviderApiKeyEditor } from "./ProviderApiKeyEditor";
 import { useAiProviders, type AiProvidersModel } from "./use-ai-providers";
 
@@ -58,7 +59,9 @@ type SubmittedEdit = { aiProviderId: string; kind: EditorKind };
 
 function editorKind(provider: AiProvider): EditorKind | null {
 	if (isCustom(provider)) return "custom";
-	return provider.canDisconnect ? "api" : null;
+	return provider.source === "api" && provider.canDisconnect && supportsPlainApiKeyEdit(provider)
+		? "api"
+		: null;
 }
 
 async function settle(task: () => Promise<unknown>): Promise<boolean> {
@@ -99,7 +102,10 @@ export function AiProviderList({ hiddenAiProviderIds, featured }: AiProviderList
 
 	const addOpen = dialog?.type === "add";
 	const removeProvider = dialog?.type === "remove" ? dialog.provider : null;
-	const { listed, popular } = groupAiProviders(providers.aiProviders, new Set(hiddenAiProviderIds));
+	const { listed, popular, other } = groupAiProviders(
+		providers.aiProviders,
+		new Set(hiddenAiProviderIds),
+	);
 	const blockedIds = Object.keys(providers.aiProviders);
 	const loading = providers.loading;
 
@@ -254,7 +260,8 @@ export function AiProviderList({ hiddenAiProviderIds, featured }: AiProviderList
 			<AddProviderDialog
 				key={`add:${addOpen ? "open" : "closed"}`}
 				open={addOpen}
-				providers={popular}
+				recommended={popular}
+				other={other}
 				blockedIds={blockedIds}
 				pending={providers.pending}
 				connectError={providers.connectError}
@@ -264,9 +271,18 @@ export function AiProviderList({ hiddenAiProviderIds, featured }: AiProviderList
 				}}
 				onResetConnect={providers.resetConnect}
 				onResetSave={providers.resetSave}
-				onConnect={async (provider, apiKey) => {
-					if (await settle(() => providers.connect(provider.id, apiKey))) setDialog(null);
+				onConnect={async (provider, apiKey, metadata) => {
+					if (await settle(() => providers.connect(provider.id, apiKey, metadata))) setDialog(null);
 				}}
+				onAuthorizeOAuth={(provider, method, inputs) =>
+					providers.authorizeOAuth(provider.id, method, inputs)
+				}
+				onCompleteOAuth={(provider, method, code) =>
+					providers.completeOAuth(provider.id, method, code)
+				}
+				onCancelOAuth={(provider) => providers.cancelOAuth(provider.id)}
+				onOpenExternal={providers.openExternal}
+				onCopyText={providers.copyText}
 				onSaveCustom={async (input) => {
 					if (await settle(() => providers.saveCustom(input))) setDialog(null);
 				}}

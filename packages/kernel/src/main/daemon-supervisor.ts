@@ -1,5 +1,5 @@
-import type { KernelServices, ServiceRecord, ServiceStatus } from "../builtins/domain-objects";
-import { KernelService, type ServiceImplementation } from "../builtins/extension-points";
+import type { DaemonRecord, DaemonStatus, KernelDaemons } from "../builtins/domain-objects";
+import { type DaemonImplementation, KernelDaemon } from "../builtins/extension-points";
 import type { DomainObjectProvider } from "../domain-object-registry";
 import { KernelError } from "../errors";
 import type { MetadataOf } from "../extension-point";
@@ -7,20 +7,21 @@ import type { Contribution, ExtensionRegistry } from "../extension-registry";
 import type { QualifiedId } from "../ids";
 import type { KernelLogger } from "../sdk";
 
-type ServiceMetadata = MetadataOf<typeof KernelService>;
+type DaemonMetadata = MetadataOf<typeof KernelDaemon>;
 
 type Phase = "booting" | "activated" | "window-shown" | "stopping";
 
 interface Run {
 	readonly key: QualifiedId;
 	readonly pluginId: string;
-	metadata: ServiceMetadata;
-	implementation: ServiceImplementation;
-	status: ServiceStatus;
+	metadata: DaemonMetadata;
+	implementation: DaemonImplementation;
+	status: DaemonStatus;
 	restarts: number;
 	controller: AbortController | undefined;
 	timer: ReturnType<typeof setTimeout> | undefined;
 	attempt: Promise<void> | undefined;
+	stopping: Promise<void> | undefined;
 }
 
 type RecordPatch = {
@@ -35,45 +36,45 @@ function deferred(): { readonly promise: Promise<void>; resolve(): void } {
 	return { promise, resolve };
 }
 
-const RUNNING: ReadonlySet<ServiceStatus> = new Set(["starting", "ready", "restarting"]);
+const RUNNING: ReadonlySet<DaemonStatus> = new Set(["starting", "ready", "restarting"]);
 
-export interface ServiceSupervisorOptions {
+export interface DaemonSupervisorOptions {
 	readonly extensions: ExtensionRegistry;
-	readonly provider: DomainObjectProvider<typeof KernelServices>;
+	readonly provider: DomainObjectProvider<typeof KernelDaemons>;
 	readonly pluginOrder: (pluginId: string) => number;
 	readonly logger: KernelLogger;
 }
 
 /**
- * Runs `kernel/service` contributions. A service is eligible when its
+ * Runs `kernel/daemon` contributions. A daemon is eligible when its
  * contribution is active (implemented, `when` holds) and its `startOn`
  * condition is met: `activation` once plugins are active (and the host's
  * environment is final), `window-shown` after the main window shows,
  * `first-use` once someone asks for it after booting; `ensureStarted()` on a
- * service the phase still holds waits for the phase. Crashes
- * restart with exponential backoff up to `maxRetries`; services whose
+ * daemon the phase still holds waits for the phase. Crashes
+ * restart with exponential backoff up to `maxRetries`; daemons whose
  * eligibility lapses are stopped, and one that becomes eligible again while
  * stopping starts once the stop settles. `stopPlugin()` stops a plugin's
- * services ahead of its deactivation and holds them stopped until the plugin
- * has unbound them. `restart()` starts a service afresh even
- * after it gave up or completed. At quit everything stops in reverse plugin
+ * daemons ahead of its deactivation and holds them stopped until the plugin
+ * has unbound them. `restart()` starts a daemon afresh even
+ * after it gave up. At quit everything stops in reverse plugin
  * order, each stop bounded by its `stopTimeoutMs`.
  */
-export class ServiceSupervisor {
-	readonly #options: ServiceSupervisorOptions;
+export class DaemonSupervisor {
+	readonly #options: DaemonSupervisorOptions;
 	readonly #runs = new Map<QualifiedId, Run>();
 	readonly #requested = new Set<string>();
 	readonly #pending = new Set<Promise<unknown>>();
-	/** Plugins deactivating: their services stay stopped until the plugin unbinds them. */
+	/** Plugins deactivating: their daemons stay stopped until the plugin unbinds them. */
 	readonly #held = new Set<string>();
 	#phase: Phase = "booting";
 	/** Settles on the next phase change, for `ensureStarted` waiting on one. */
 	#phaseChanged = deferred();
 
-	constructor(options: ServiceSupervisorOptions) {
+	constructor(options: DaemonSupervisorOptions) {
 		this.#options = options;
 		options.extensions.subscribe((pointId) => {
-			if (pointId === KernelService.id) this.#reconcile();
+			if (pointId === KernelDaemon.id) this.#reconcile();
 		});
 		this.#reconcile();
 	}
@@ -83,7 +84,7 @@ export class ServiceSupervisor {
 		this.#reconcile();
 	}
 
-	/** Starts window-shown services and resolves once their first start attempts settle. */
+	/** Starts window-shown daemons and resolves once their first start attempts settle. */
 	async markWindowShown(): Promise<void> {
 		if (this.#phase === "booting" || this.#phase === "activated") this.#setPhase("window-shown");
 		this.#reconcile();
@@ -91,9 +92,9 @@ export class ServiceSupervisor {
 	}
 
 	/**
-	 * Starts a first-use service (if needed) and resolves when it is ready or
-	 * completed. A service the phase still holds (booting, or window-shown
-	 * before the window) is waited for.
+	 * Starts a first-use daemon (if needed) and resolves when it is ready.
+	 * A daemon the phase still holds (booting, or window-shown before the
+	 * window) is waited for.
 	 */
 	async ensureStarted(key: string): Promise<void> {
 		this.#requested.add(key);
@@ -104,7 +105,7 @@ export class ServiceSupervisor {
 			run = this.#runs.get(key as QualifiedId);
 		}
 		if (run?.attempt) await run.attempt;
-		if (run?.status === "failed") throw new Error(`Service "${key}" failed to start.`);
+		if (run?.status === "failed") throw new Error(`Daemon "${key}" failed to start.`);
 	}
 
 	async restart(key: string): Promise<void> {
@@ -112,8 +113,8 @@ export class ServiceSupervisor {
 		if (!run) return;
 		await this.#stop(run);
 		run.restarts = 0;
-		// A service that gave up (or finished) is otherwise never started again.
-		if (run.status === "failed" || run.status === "completed") {
+		// A daemon that gave up is otherwise never started again.
+		if (run.status === "failed") {
 			this.#setStatus(run, "idle", { progress: undefined, error: undefined, detail: undefined });
 		}
 		this.#requested.add(key);
@@ -127,7 +128,7 @@ export class ServiceSupervisor {
 	}
 
 	/**
-	 * Stops a plugin's services and resolves once they have stopped, before it
+	 * Stops a plugin's daemons and resolves once they have stopped, before it
 	 * deactivates. They aren't started again until the plugin has unbound them
 	 * and binds them anew (a later activation).
 	 */
@@ -142,16 +143,16 @@ export class ServiceSupervisor {
 		const runs = [...this.#runs.values()].sort(
 			(a, b) => this.#options.pluginOrder(b.pluginId) - this.#options.pluginOrder(a.pluginId),
 		);
-		// Services stop one at a time in reverse plugin order so dependents stop before their dependencies.
+		// Daemons stop one at a time in reverse plugin order so dependents stop before their dependencies.
 		// react-doctor-disable-next-line react-doctor/async-await-in-loop
 		for (const run of runs) await this.#stop(run);
 	}
 
 	#reconcile(): void {
-		const all = this.#options.extensions.all(KernelService);
+		const all = this.#options.extensions.all(KernelDaemon);
 		const active = new Map(
 			this.#options.extensions
-				.list(KernelService)
+				.list(KernelDaemon)
 				.map((contribution) => [contribution.key, contribution]),
 		);
 		for (const contribution of all) this.#ensureRecord(contribution);
@@ -170,7 +171,7 @@ export class ServiceSupervisor {
 			run.implementation = contribution.implementation;
 			run.metadata = contribution.metadata;
 			if (!RUNNING.has(run.status) && run.status !== "stopping" && this.#eligible(run)) {
-				if (run.status === "completed" || run.status === "failed") continue;
+				if (run.status === "failed") continue;
 				this.#start(run);
 			}
 		}
@@ -202,7 +203,7 @@ export class ServiceSupervisor {
 		changed.resolve();
 	}
 
-	#ensureRecord(contribution: Contribution<typeof KernelService>): void {
+	#ensureRecord(contribution: Contribution<typeof KernelDaemon>): void {
 		if (this.#runs.has(contribution.key)) return;
 		const run: Run = {
 			key: contribution.key,
@@ -214,6 +215,7 @@ export class ServiceSupervisor {
 			controller: undefined,
 			timer: undefined,
 			attempt: undefined,
+			stopping: undefined,
 		};
 		this.#runs.set(run.key, run);
 		this.#publish(run);
@@ -238,9 +240,7 @@ export class ServiceSupervisor {
 				});
 				if (controller.signal.aborted || run.controller !== controller) return;
 				// Start-up progress is over; a ready daemon may report new progress later.
-				this.#setStatus(run, run.metadata.kind === "daemon" ? "ready" : "completed", {
-					progress: undefined,
-				});
+				this.#setStatus(run, "ready", { progress: undefined });
 			} catch (error) {
 				if (controller.signal.aborted || run.controller !== controller) return;
 				this.#onFailure(run, error);
@@ -253,7 +253,7 @@ export class ServiceSupervisor {
 	#onFailure(run: Run, error: unknown): void {
 		const message = error instanceof Error ? error.message : String(error);
 		const detail = error instanceof KernelError ? error.detail : undefined;
-		this.#options.logger.error(`Service "${run.key}" failed: ${message}`);
+		this.#options.logger.error(`Daemon "${run.key}" failed: ${message}`);
 		const { restart } = run.metadata;
 		if (
 			restart.policy === "on-failure" &&
@@ -272,17 +272,24 @@ export class ServiceSupervisor {
 		this.#setStatus(run, "failed", { error: message, detail });
 	}
 
-	async #stop(run: Run): Promise<void> {
+	#stop(run: Run): Promise<void> {
+		if (run.stopping) return run.stopping;
 		if (run.timer !== undefined) {
 			clearTimeout(run.timer);
 			run.timer = undefined;
 		}
 		const wasRunning = run.status === "starting" || run.status === "ready";
-		if (!RUNNING.has(run.status)) return;
+		if (!RUNNING.has(run.status)) return Promise.resolve();
 		this.#setStatus(run, "stopping");
 		run.controller?.abort();
 		run.controller = undefined;
-		if (wasRunning && run.implementation.stop) {
+		if (!wasRunning || !run.implementation.stop) {
+			this.#setStatus(run, "stopped");
+			// Its plugin may have bound it again while it was stopping, which `#reconcile` skipped.
+			this.#reconcile();
+			return Promise.resolve();
+		}
+		const stopping = (async () => {
 			let timer: ReturnType<typeof setTimeout> | undefined;
 			try {
 				await Promise.race([
@@ -290,21 +297,24 @@ export class ServiceSupervisor {
 					new Promise<void>((resolve) => {
 						timer = setTimeout(() => {
 							this.#options.logger.warn(
-								`Service "${run.key}" did not stop within ${run.metadata.stopTimeoutMs} ms.`,
+								`Daemon "${run.key}" did not stop within ${run.metadata.stopTimeoutMs} ms.`,
 							);
 							resolve();
 						}, run.metadata.stopTimeoutMs);
 					}),
 				]);
 			} catch (error) {
-				this.#options.logger.error(`Service "${run.key}" failed to stop cleanly`, error);
+				this.#options.logger.error(`Daemon "${run.key}" failed to stop cleanly`, error);
 			} finally {
 				if (timer !== undefined) clearTimeout(timer);
+				this.#setStatus(run, "stopped");
+				run.stopping = undefined;
+				// Its plugin may have bound it again while it was stopping, which `#reconcile` skipped.
+				this.#reconcile();
 			}
-		}
-		this.#setStatus(run, "stopped");
-		// Its plugin may have bound it again while it was stopping, which `#reconcile` skipped.
-		this.#reconcile();
+		})();
+		run.stopping = stopping;
+		return stopping;
 	}
 
 	#track(promise: Promise<unknown>): void {
@@ -312,7 +322,7 @@ export class ServiceSupervisor {
 		void promise.finally(() => this.#pending.delete(promise));
 	}
 
-	#setStatus(run: Run, status: ServiceStatus, patch: RecordPatch = {}): void {
+	#setStatus(run: Run, status: DaemonStatus, patch: RecordPatch = {}): void {
 		const changed = run.status !== status;
 		run.status = status;
 		this.#publish(run, patch);
@@ -320,14 +330,13 @@ export class ServiceSupervisor {
 	}
 
 	#publish(run: Run, patch: RecordPatch = {}): void {
-		const previous = this.#options.provider.state.services[run.key];
+		const previous = this.#options.provider.state.daemons[run.key];
 		const progress = "progress" in patch ? patch.progress : previous?.progress;
 		const error = "error" in patch ? patch.error : previous?.error;
 		const detail = "detail" in patch ? patch.detail : previous?.detail;
-		const record: ServiceRecord = {
+		const record: DaemonRecord = {
 			pluginId: run.pluginId,
 			title: run.metadata.title,
-			kind: run.metadata.kind,
 			status: run.status,
 			restarts: run.restarts,
 			...(progress === undefined ? {} : { progress }),
@@ -335,7 +344,7 @@ export class ServiceSupervisor {
 			...(detail === undefined ? {} : { detail }),
 		};
 		this.#options.provider.update((state) => ({
-			services: { ...state.services, [run.key]: record },
+			daemons: { ...state.daemons, [run.key]: record },
 		}));
 	}
 }

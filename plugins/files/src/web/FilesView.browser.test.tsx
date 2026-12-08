@@ -538,7 +538,7 @@ describe("FilesView", () => {
 		);
 	});
 
-	it("ignores persisted file metadata from outside the current workspace", async () => {
+	it("shows an error instead of reading persisted file metadata from outside the current workspace", async () => {
 		const service = handlers();
 		const list = vi.fn(service.list);
 		const read = vi.fn(service.read);
@@ -555,6 +555,13 @@ describe("FilesView", () => {
 		expect(list).not.toHaveBeenCalled();
 		expect(document.querySelector('[data-qa-id="files-tree"]')).toBeNull();
 		expect(document.querySelector('[data-qa-id="files-breadcrumb"]')).toBeNull();
+		await expect
+			.element(
+				page
+					.getByTestId("files-file-error")
+					.getByText("This file is outside the current workspace."),
+			)
+			.toBeVisible();
 	});
 
 	it("does not show a folder selector for a single-folder workspace", async () => {
@@ -1533,6 +1540,72 @@ describe("FilesView", () => {
 
 		resolveSave({ status: "saved", revision: "b".repeat(64) });
 		await vi.waitFor(() => expect(document.querySelector('[data-qa-id="files-save"]')).toBeNull());
+	});
+
+	it("offers Reading Mode over rendered Markdown: the reading control and Focus with ⌘⇧F", async () => {
+		const markdownHandlers: DocumentMethods = {
+			...handlers(),
+			read: async () => ({
+				kind: "text",
+				contents: "# Read me\n\nFirst paragraph.\n\nSecond paragraph.",
+				byteLength: 48,
+				truncated: false,
+				revision: "a".repeat(64),
+			}),
+		};
+		const view = await renderView(markdownHandlers, filePane("docs/readme.md"));
+		await expect.element(page.getByTestId("files-markdown-toggle")).toBeVisible();
+		fireEvent.click(document.querySelector('[data-qa-id="files-markdown-toggle"]')!);
+		await expect.element(page.getByTestId("files-markdown-preview")).toBeVisible();
+
+		await expect.element(page.getByTestId("files-reading-trigger")).not.toBeInTheDocument();
+		await expect.poll(() => view.renderer.contextKeys.get("kilo.files/focusAvailable")).toBe(true);
+		expect(
+			view.renderer.commands.list().some((command) => command.key === "kilo.files/toggle-focus"),
+		).toBe(true);
+	});
+
+	it("reads rendered Markdown in Reading Mode, entered with ⌘⇧F or from the rail, with Aa in top-right", async () => {
+		const view = await renderView(
+			{
+				...handlers(),
+				read: async () => ({
+					kind: "text",
+					contents: "# Read me\n\nFirst paragraph.\n\nSecond paragraph.",
+					byteLength: 48,
+					truncated: false,
+					revision: "a".repeat(64),
+				}),
+			},
+			filePane("docs/readme.md"),
+		);
+		fireEvent.click(await page.getByTestId("files-markdown-toggle").element());
+		await expect.poll(() => view.renderer.contextKeys.get("kilo.files/focusAvailable")).toBe(true);
+		const inFocus = page.getByTestId("files-focus-content");
+
+		await view.renderer.commands.execute("kilo.files/toggle-focus");
+
+		await expect.element(page.getByTestId("shell-takeover")).toBeVisible();
+		await expect.element(inFocus.getByText("Second paragraph.")).toBeVisible();
+		await expect.element(page.getByTestId("files-reading-focus-trigger")).toBeVisible();
+		await userEvent.keyboard("{Escape}");
+		await expect.element(page.getByTestId("shell-takeover")).not.toBeInTheDocument();
+		await expect
+			.poll(() => view.tracked.map(({ event }) => event).filter((name) => name.startsWith("Focus")))
+			.toEqual(["Focus Entered", "Focus Exited"]);
+		expect(view.tracked.find(({ event }) => event === "Focus Entered")?.data).toMatchObject({
+			source: "shortcut",
+			surface: "file",
+		});
+
+		await page.getByText("First paragraph.").hover();
+		await page.getByRole("button", { name: "Read from here" }).click();
+
+		await expect.element(page.getByTestId("shell-takeover")).toBeVisible();
+		await expect.element(inFocus.getByText("First paragraph.")).toBeVisible();
+		await expect
+			.poll(() => view.tracked.filter(({ event }) => event === "Focus Entered").at(-1)?.data)
+			.toMatchObject({ source: "rail" });
 	});
 
 	it("renders relative Markdown links as file chips that open a new pane", async () => {

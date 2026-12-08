@@ -44,7 +44,7 @@ export function ticker() {
 		manifest: testManifest("acme.ticker", { domainObjects: [{ id: "clock", home: "main" }] }),
 		definitions: { domainObjects: [Clock] },
 		main: {
-			activate: (sdk) => {
+			register: (sdk) => {
 				provider = sdk.domainObjects.provide(Clock, () => ({
 					initialState: { ticks: 0 },
 					methods: {},
@@ -52,7 +52,7 @@ export function ticker() {
 			},
 		},
 		web: {
-			activate: (sdk) => {
+			register: (sdk) => {
 				sdk.domainObjects.track(Clock, {
 					added: (handle) =>
 						handle.on("tick", ({ ticks }) => {
@@ -94,7 +94,7 @@ export const chime: GuestPlugin = {
 	}),
 	definitions: { domainObjects: [Chime] },
 	main: {
-		activate: (sdk) => {
+		register: (sdk) => {
 			sdk.domainObjects.provide(Chime, (ctx) => ({
 				initialState: { chimes: 0 },
 				methods: {},

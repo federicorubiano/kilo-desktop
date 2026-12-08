@@ -137,11 +137,14 @@ jobs:
           package-name: "@kilo-desktop/web"
       - name: Run the tests this PR can reach
         if: github.event_name == 'pull_request'
-        run: node scripts/test-changed.mjs HEAD^1 --shard ${{ matrix.shard }}/3 --concurrency 2
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: node scripts/test-changed.mjs HEAD^1 --shard "$SHARD/3" --concurrency 2
       - name: Run every package with the coverage gate
         if: github.event_name != 'pull_request'
-        run: node scripts/test-changed.mjs --all --task coverage --shard ${{ matrix.shard }}/3 --concurrency 2
-
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: node scripts/test-changed.mjs --all --task coverage --shard "$SHARD/3" --concurrency 2
   test:
     strategy:
       fail-fast: false

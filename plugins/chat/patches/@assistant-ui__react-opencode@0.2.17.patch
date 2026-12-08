@@ -126,7 +126,7 @@ index 6ccaa3d..deae5cc 100644
  //# sourceMappingURL=OpenCodeThreadController.d.ts.map
 \ No newline at end of file
 diff --git a/dist/OpenCodeThreadController.js b/dist/OpenCodeThreadController.js
-index 81f121b..a745360 100644
+index 81f121b..ffdfc3b 100644
 --- a/dist/OpenCodeThreadController.js
 +++ b/dist/OpenCodeThreadController.js
 @@ -103,13 +103,36 @@ const isSupportedDelta = (state, messageId, partId, field) => {
@@ -410,6 +410,15 @@ index 81f121b..a745360 100644
  		}, OPEN_CODE_REQUEST_OPTIONS);
  		this.dispatch({
  			type: "permission.replied",
+@@ -516,7 +635,7 @@ var OpenCodeThreadController = class OpenCodeThreadController {
+ 			case "session.error":
+ 				if (event.properties.error !== void 0) {
+ 					this.dispatch({
+-						type: "run.failed",
++						type: "turn.failed",
+ 						error: event.properties.error
+ 					});
+ 					return;
 @@ -621,6 +740,7 @@ var OpenCodeThreadController = class OpenCodeThreadController {
  		});
  	}
@@ -1554,7 +1563,7 @@ index 1131af1..f0b20bc 100644
 +{"version":3,"file":"openCodeThreadListAdapter.js","names":[],"sources":["../src/openCodeThreadListAdapter.ts"],"sourcesContent":["import {\n  type GlobalSession,\n} from \"@opencode-ai/sdk/v2/client\";\nimport { OPEN_CODE_REQUEST_OPTIONS } from \"./openCodeRequestOptions\";\nimport type { OpenCodeRuntimeBackend } from \"./types\";\n\nconst isArchivedSession = (session: Pick<GlobalSession, \"time\">) => {\n  return typeof session.time.archived === \"number\";\n};\n\nconst mapThreadMetadata = (session: {\n  id: string;\n  title: string;\n  time: { archived?: number };\n}) => ({\n  status: isArchivedSession(session as GlobalSession)\n    ? (\"archived\" as const)\n    : (\"regular\" as const),\n  remoteId: session.id,\n  externalId: session.id,\n  title: session.title,\n});\n\nexport const createOpenCodeThreadListAdapter = (\n  backend: OpenCodeRuntimeBackend,\n  getSessionTitle: (sessionId: string) => string | undefined = () => undefined,\n) => ({\n  list: async (params?: { after?: string }) => {\n    if (backend.listSessionPage) {\n      const page = await backend.listSessionPage(\n        params?.after ? { after: params.after } : {},\n      );\n      return {\n        threads: page.sessions\n          .filter((session) => !session.parentID)\n          .map(mapThreadMetadata),\n        ...(page.nextCursor ? { nextCursor: page.nextCursor } : {}),\n      };\n    }\n    const response = await backend.globalClient.experimental.session.list(\n      {\n        roots: true,\n        archived: true,\n      },\n      OPEN_CODE_REQUEST_OPTIONS,\n    );\n    const sessions = new Map<string, GlobalSession>();\n\n    for (const session of response.data ?? []) {\n      if (session.parentID) continue;\n      backend.getSessionClient({ id: session.id, directory: session.directory });\n      sessions.set(session.id, session);\n    }\n\n    return {\n      threads: [...sessions.values()].map(mapThreadMetadata),\n    };\n  },\n  rename: async (remoteId: string, newTitle: string) => {\n    // Mirroring session.title into the list must not echo it back to the\n    // server (and must not race a freshly generated title).\n    if (getSessionTitle(remoteId)?.trim() === newTitle) return;\n    await backend.getSessionClient({ id: remoteId }).session.update(\n      {\n        sessionID: remoteId,\n        title: newTitle,\n      },\n      OPEN_CODE_REQUEST_OPTIONS,\n    );\n  },\n  archive: async (remoteId: string) => {\n    await backend.getSessionClient({ id: remoteId }).session.update(\n      {\n        sessionID: remoteId,\n        time: { archived: Date.now() },\n      },\n      OPEN_CODE_REQUEST_OPTIONS,\n    );\n  },\n  unarchive: async (remoteId: string) => {\n    await backend.getSessionClient({ id: remoteId }).session.update(\n      {\n        sessionID: remoteId,\n        // The SDK models archived timestamps as numbers, but OpenCode uses\n        // `null` here to clear the archived flag when unarchiving.\n        time: { archived: null as never } as never,\n      },\n      OPEN_CODE_REQUEST_OPTIONS,\n    );\n  },\n  delete: async (remoteId: string) => {\n    await backend.getSessionClient({ id: remoteId }).session.delete(\n      {\n        sessionID: remoteId,\n      },\n      OPEN_CODE_REQUEST_OPTIONS,\n    );\n  },\n  initialize: async () => {\n    const session = await backend.initializeSession();\n    if (!session.id) {\n      throw new Error(\"Failed to create OpenCode session\");\n    }\n    backend.getSessionClient(session);\n    return {\n      remoteId: session.id,\n      externalId: session.id,\n    };\n  },\n  // RemoteThreadList calls generateTitle on the first runEnd and replaces the\n  // list title with the streamed text — an empty stream would clear it. Stream\n  // the session's own title so Kilo stays the source of truth.\n  generateTitle: async (remoteId: string) => {\n    const title = getSessionTitle(remoteId)?.trim();\n    return new ReadableStream({\n      start(controller) {\n        if (title) {\n          controller.enqueue({ type: \"part-start\", path: [0], part: { type: \"text\" } });\n          controller.enqueue({ type: \"text-delta\", path: [0], textDelta: title });\n          controller.enqueue({ type: \"part-finish\", path: [0] });\n        }\n        controller.close();\n      },\n    });\n  },\n  fetch: async (threadId: string) => {\n    const response = await backend.getSessionClient({ id: threadId }).session.get(\n      {\n        sessionID: threadId,\n      },\n      OPEN_CODE_REQUEST_OPTIONS,\n    );\n    if (!response.data?.id) {\n      throw new Error(\"OpenCode session not found\");\n    }\n    backend.getSessionClient({\n      id: response.data.id,\n      directory: (response.data as GlobalSession).directory,\n    });\n    return mapThreadMetadata(response.data as GlobalSession);\n  },\n});\n"],"mappings":";;AAMA,MAAM,qBAAqB,YAAyC;CAClE,OAAO,OAAO,QAAQ,KAAK,aAAa;AAC1C;AAEA,MAAM,qBAAqB,aAIpB;CACL,QAAQ,kBAAkB,OAAwB,IAC7C,aACA;CACL,UAAU,QAAQ;CAClB,YAAY,QAAQ;CACpB,OAAO,QAAQ;AACjB;AAEA,MAAa,mCACX,aACI;CACJ,MAAM,YAAY;EAChB,MAAM,WAAW,MAAM,QAAQ,aAAa,aAAa,QAAQ,KAC/D;GACE,OAAO;GACP,UAAU;EACZ,GACA,yBACF;EACA,MAAM,2BAAW,IAAI,IAA2B;EAEhD,KAAK,MAAM,WAAW,SAAS,QAAQ,CAAC,GAAG;GACzC,IAAI,QAAQ,UAAU;GACtB,QAAQ,iBAAiB;IAAE,IAAI,QAAQ;IAAI,WAAW,QAAQ;GAAU,CAAC;GACzE,SAAS,IAAI,QAAQ,IAAI,OAAO;EAClC;EAEA,OAAO,EACL,SAAS,CAAC,GAAG,SAAS,OAAO,CAAC,CAAC,CAAC,IAAI,iBAAiB,EACvD;CACF;CACA,QAAQ,OAAO,UAAkB,aAAqB;EACpD,MAAM,QAAQ,iBAAiB,EAAE,IAAI,SAAS,CAAC,CAAC,CAAC,QAAQ,OACvD;GACE,WAAW;GACX,OAAO;EACT,GACA,yBACF;CACF;CACA,SAAS,OAAO,aAAqB;EACnC,MAAM,QAAQ,iBAAiB,EAAE,IAAI,SAAS,CAAC,CAAC,CAAC,QAAQ,OACvD;GACE,WAAW;GACX,MAAM,EAAE,UAAU,KAAK,IAAI,EAAE;EAC/B,GACA,yBACF;CACF;CACA,WAAW,OAAO,aAAqB;EACrC,MAAM,QAAQ,iBAAiB,EAAE,IAAI,SAAS,CAAC,CAAC,CAAC,QAAQ,OACvD;GACE,WAAW;GAGX,MAAM,EAAE,UAAU,KAAc;EAClC,GACA,yBACF;CACF;CACA,QAAQ,OAAO,aAAqB;EAClC,MAAM,QAAQ,iBAAiB,EAAE,IAAI,SAAS,CAAC,CAAC,CAAC,QAAQ,OACvD,EACE,WAAW,SACb,GACA,yBACF;CACF;CACA,YAAY,YAAY;EACtB,MAAM,UAAU,MAAM,QAAQ,kBAAkB;EAChD,IAAI,CAAC,QAAQ,IACX,MAAM,IAAI,MAAM,mCAAmC;EAErD,QAAQ,iBAAiB,OAAO;EAChC,OAAO;GACL,UAAU,QAAQ;GAClB,YAAY,QAAQ;EACtB;CACF;CAGA,eAAe,YACb,IAAI,eAAe,EACjB,MAAM,YAAY;EAChB,WAAW,MAAM;CACnB,EACF,CAAC;CACH,OAAO,OAAO,aAAqB;EACjC,MAAM,WAAW,MAAM,QAAQ,iBAAiB,EAAE,IAAI,SAAS,CAAC,CAAC,CAAC,QAAQ,IACxE,EACE,WAAW,SACb,GACA,yBACF;EACA,IAAI,CAAC,SAAS,MAAM,IAClB,MAAM,IAAI,MAAM,4BAA4B;EAE9C,QAAQ,iBAAiB;GACvB,IAAI,SAAS,KAAK;GAClB,WAAY,SAAS,KAAuB;EAC9C,CAAC;EACD,OAAO,kBAAkB,SAAS,IAAqB;CACzD;AACF"}
 \ No newline at end of file
 diff --git a/dist/openCodeThreadState.js b/dist/openCodeThreadState.js
-index 6419b83..b8b3578 100644
+index 6419b83..2dc18f9 100644
 --- a/dist/openCodeThreadState.js
 +++ b/dist/openCodeThreadState.js
 @@ -1,6 +1,16 @@
@@ -1679,7 +1688,72 @@ index 6419b83..b8b3578 100644
  		case "history.failed": return {
  			...state,
  			loadState: {
-@@ -252,8 +305,7 @@ const reduceOpenCodeThreadState = (state, event) => {
+@@ -157,11 +210,14 @@ const reduceOpenCodeThreadState = (state, event) => {
+ 				error: event.error
+ 			}
+ 		};
+-		case "run.started": return {
+-			...state,
+-			runState: { type: "streaming" },
+-			sessionStatus: { type: "busy" }
+-		};
++		case "run.started": {
++			const { turnError: _cleared, ...rest } = state;
++			return {
++				...rest,
++				runState: { type: "streaming" },
++				sessionStatus: { type: "busy" }
++			};
++		}
+ 		case "run.cancelling": return {
+ 			...state,
+ 			runState: { type: "cancelling" }
+@@ -177,23 +233,35 @@ const reduceOpenCodeThreadState = (state, event) => {
+ 				error: event.error
+ 			}
+ 		};
+-		case "session.updated": return {
++		case "turn.failed": return {
+ 			...state,
+-			session: event.session,
+-			sync: {
+-				...state.sync,
+-				lastEventAt: Date.now()
+-			}
++			runState: {
++				type: "error",
++				error: event.error
++			},
++			sessionStatus: { type: "idle" }
+ 		};
+-		case "session.status": return {
++		case "session.updated": return {
+ 			...state,
+-			sessionStatus: event.status,
+-			runState: event.status.type === "idle" ? { type: "idle" } : state.runState.type === "cancelling" || state.runState.type === "reverting" ? state.runState : { type: "streaming" },
++			session: event.session,
+ 			sync: {
+ 				...state.sync,
+ 				lastEventAt: Date.now()
+ 			}
+ 		};
++		case "session.status": {
++			const { turnError, ...rest } = state;
++			return {
++				...rest,
++				...event.status.type === "idle" && turnError ? { turnError } : {},
++				sessionStatus: event.status,
++				runState: event.status.type === "idle" ? { type: "idle" } : state.runState.type === "cancelling" || state.runState.type === "reverting" ? state.runState : { type: "streaming" },
++				sync: {
++					...state.sync,
++					lastEventAt: Date.now()
++				}
++			};
++		}
+ 		case "session.idle": return {
+ 			...state,
+ 			sessionStatus: { type: "idle" },
+@@ -252,8 +320,7 @@ const reduceOpenCodeThreadState = (state, event) => {
  			if (nextState === state) return state;
  			return {
  				...nextState,
@@ -1689,7 +1763,7 @@ index 6419b83..b8b3578 100644
  				sync: {
  					...state.sync,
  					lastEventAt: Date.now()
-@@ -269,8 +321,7 @@ const reduceOpenCodeThreadState = (state, event) => {
+@@ -269,8 +336,7 @@ const reduceOpenCodeThreadState = (state, event) => {
  					...current,
  					parts: nextParts
  				})),
@@ -1699,6 +1773,17 @@ index 6419b83..b8b3578 100644
  				sync: {
  					...state.sync,
  					lastEventAt: Date.now()
+@@ -441,7 +507,9 @@ const reduceOpenCodeThreadState = (state, event) => {
+ 				runState: {
+ 					type: "error",
+ 					error: event.error
+-				}
++				},
++				sessionStatus: { type: "idle" },
++				turnError: { error: event.error }
+ 			};
+ 		}
+ 	}
 diff --git a/dist/openCodeThreadState.js.map b/dist/openCodeThreadState.js.map
 index 6c2e3a5..9798f4c 100644
 --- a/dist/openCodeThreadState.js.map
@@ -1709,7 +1794,7 @@ index 6c2e3a5..9798f4c 100644
 +{"version":3,"file":"openCodeThreadState.js","names":[],"sources":["../src/openCodeThreadState.ts"],"sourcesContent":["import type {\n  Message,\n  MessageWithParts,\n  OpenCodeServerMessage,\n  OpenCodeStateEvent,\n  OpenCodeThreadState,\n  Part,\n  PendingUserMessage,\n  ThreadUserMessagePart,\n} from \"./types\";\nimport { serializeOpenCodeParts } from \"./serializeUserParts\";\n\nconst PENDING_MATCH_WINDOW_MS = 2 * 60 * 1000;\nconst MAX_UNHANDLED_EVENTS = 25;\n\nconst extractCreatedAt = (message: Message | undefined): number | undefined => {\n  const created = message?.time?.created;\n  return typeof created === \"number\" ? created : undefined;\n};\n\nconst normalizeText = (value: string) =>\n  value.trim().replace(/\\s+/g, \" \").toLowerCase();\n\nconst pendingFingerprint = (pending: PendingUserMessage) =>\n  normalizeText(pending.contentText);\n\nconst partTextFingerprint = (parts: readonly ThreadUserMessagePart[]) =>\n  normalizeText(serializeOpenCodeParts(parts));\n\nconst serverFingerprint = (message: MessageWithParts) =>\n  normalizeText(serializeOpenCodeParts(message.parts));\n\nconst sortMessageIds = (\n  messagesById: Readonly<Record<string, OpenCodeServerMessage>>,\n  ids: Iterable<string>,\n) => {\n  return [...ids].sort((leftId, rightId) => {\n    const left = messagesById[leftId];\n    const right = messagesById[rightId];\n    const leftCreated = extractCreatedAt(left?.info) ?? Number.MAX_SAFE_INTEGER;\n    const rightCreated =\n      extractCreatedAt(right?.info) ?? Number.MAX_SAFE_INTEGER;\n    if (leftCreated !== rightCreated) return leftCreated - rightCreated;\n    return leftId.localeCompare(rightId);\n  });\n};\n\nconst upsertMessage = (\n  state: OpenCodeThreadState,\n  messageId: string,\n  updater: (\n    current: OpenCodeServerMessage | undefined,\n  ) => OpenCodeServerMessage,\n): OpenCodeThreadState => {\n  const current = state.messagesById[messageId];\n  const nextMessage = updater(current);\n  const messagesById = {\n    ...state.messagesById,\n    [messageId]: nextMessage,\n  };\n  const messageOrder = current\n    ? state.messageOrder\n    : sortMessageIds(messagesById, [...state.messageOrder, messageId]);\n\n  return {\n    ...state,\n    messagesById,\n    messageOrder,\n  };\n};\n\nconst updateExistingMessage = (\n  state: OpenCodeThreadState,\n  messageId: string,\n  updater: (current: OpenCodeServerMessage) => OpenCodeServerMessage,\n): OpenCodeThreadState => {\n  const current = state.messagesById[messageId];\n  if (!current) return state;\n\n  return {\n    ...state,\n    messagesById: {\n      ...state.messagesById,\n      [messageId]: updater(current),\n    },\n  };\n};\n\nconst removePending = (\n  state: OpenCodeThreadState,\n  clientId: string,\n): OpenCodeThreadState => {\n  if (!(clientId in state.pendingUserMessages)) return state;\n  const pendingUserMessages = { ...state.pendingUserMessages };\n  delete pendingUserMessages[clientId];\n  return {\n    ...state,\n    pendingUserMessages,\n  };\n};\n\nconst findPendingMatchByHistory = (\n  state: OpenCodeThreadState,\n  message: MessageWithParts,\n) => {\n  const createdAt = extractCreatedAt(message.info);\n  const fingerprint = serverFingerprint(message);\n  const candidates = (\n    Object.values(state.pendingUserMessages) as PendingUserMessage[]\n  ).filter(\n    (pending) =>\n      pending.status === \"pending\" &&\n      (createdAt === undefined ||\n        Math.abs(pending.createdAt - createdAt) <= PENDING_MATCH_WINDOW_MS) &&\n      (fingerprint.length === 0 ||\n        pendingFingerprint(pending) === fingerprint ||\n        partTextFingerprint(pending.parts) === fingerprint),\n  );\n\n  if (candidates.length === 1) return candidates[0];\n  if (candidates.length > 1) {\n    return candidates.sort(\n      (left, right) => left.createdAt - right.createdAt,\n    )[0];\n  }\n  return undefined;\n};\n\nconst findPendingMatchByMessageInfo = (\n  state: OpenCodeThreadState,\n  message: Message,\n) => {\n  const createdAt = extractCreatedAt(message);\n  const candidates = (\n    Object.values(state.pendingUserMessages) as PendingUserMessage[]\n  ).filter(\n    (pending) =>\n      pending.status === \"pending\" &&\n      (createdAt === undefined ||\n        Math.abs(pending.createdAt - createdAt) <= PENDING_MATCH_WINDOW_MS),\n  );\n\n  if (candidates.length === 1) return candidates[0];\n  return undefined;\n};\n\nconst historyLoaded = (\n  state: OpenCodeThreadState,\n  session: OpenCodeThreadState[\"session\"],\n  messages: readonly MessageWithParts[],\n): OpenCodeThreadState => {\n  let nextState: OpenCodeThreadState = {\n    ...state,\n    session,\n    loadState: { type: \"ready\" },\n    messagesById: {} as Readonly<Record<string, OpenCodeServerMessage>>,\n    messageOrder: [],\n    sync: {\n      ...state.sync,\n      lastHistoryLoadAt: Date.now(),\n    },\n  };\n\n  const nextMessagesById: Record<string, OpenCodeServerMessage> = {};\n  for (const message of messages) {\n    const pendingMatch =\n      message.info.role === \"user\"\n        ? findPendingMatchByHistory(nextState, message)\n        : undefined;\n\n    nextMessagesById[message.info.id] = {\n      id: message.info.id,\n      info: message.info,\n      parts: message.parts,\n      shadowParts:\n        message.parts.length === 0 && pendingMatch\n          ? pendingMatch.parts\n          : undefined,\n    };\n\n    if (pendingMatch) {\n      nextState = removePending(nextState, pendingMatch.clientId);\n    }\n  }\n\n  nextState = {\n    ...nextState,\n    messagesById: nextMessagesById,\n    messageOrder: sortMessageIds(\n      nextMessagesById,\n      Object.keys(nextMessagesById),\n    ),\n  };\n\n  return nextState;\n};\n\nconst removeMessagePart = (parts: readonly Part[], partId: string) =>\n  parts.filter((part) => part.id !== partId);\n\nconst upsertMessagePart = (parts: readonly Part[], part: Part) => {\n  if (!part.id) return [...parts, part];\n  const index = parts.findIndex((candidate) => candidate.id === part.id);\n  if (index === -1) return [...parts, part];\n  const nextParts = [...parts];\n  nextParts[index] = part;\n  return nextParts;\n};\n\nconst applyMessagePartDelta = (\n  parts: readonly Part[],\n  partId: string,\n  field: string,\n  delta: string,\n) => {\n  const index = parts.findIndex((candidate) => candidate.id === partId);\n  if (index === -1) return null;\n\n  const current = parts[index];\n  if (!current) return null;\n  if (\n    field === \"text\" &&\n    (current.type === \"text\" || current.type === \"reasoning\")\n  ) {\n    const nextParts = [...parts];\n    nextParts[index] = {\n      ...current,\n      text: (current.text ?? \"\") + delta,\n    };\n    return nextParts;\n  }\n\n  return null;\n};\n\n// Parts imply activity only while status is unknown or busy. While cancelling,\n// reverting, or after an explicit idle they are cleanup output, not a new turn;\n// a new turn always announces itself with a busy session.status first.\nconst activityFromPartEvent = (\n  state: OpenCodeThreadState,\n): Pick<OpenCodeThreadState, \"runState\" | \"sessionStatus\"> => {\n  if (\n    state.runState.type === \"cancelling\" ||\n    state.sessionStatus?.type === \"idle\"\n  ) {\n    return { runState: state.runState, sessionStatus: state.sessionStatus };\n  }\n  return {\n    runState: { type: \"streaming\" },\n    sessionStatus:\n      state.sessionStatus?.type === \"retry\"\n        ? state.sessionStatus\n        : { type: \"busy\" },\n  };\n};\n\nexport const createOpenCodeThreadState = (\n  sessionId: string,\n): OpenCodeThreadState => ({\n  sessionId,\n  session: null,\n  sessionStatus: null,\n  loadState: { type: \"idle\" },\n  runState: { type: \"idle\" },\n  messageOrder: [],\n  messagesById: {} as Readonly<Record<string, OpenCodeServerMessage>>,\n  childSessionsById: {} as Readonly<Record<string, OpenCodeThreadState>>,\n  pendingUserMessages: {} as Readonly<Record<string, PendingUserMessage>>,\n  interactions: {\n    permissions: {\n      pending: {} as Readonly<\n        Record<string, import(\"./types\").OpenCodePermissionRequest>\n      >,\n      resolved: {} as Readonly<\n        Record<\n          string,\n          {\n            request: import(\"./types\").OpenCodePermissionRequest;\n            reply: import(\"./types\").OpenCodePermissionResponse;\n            respondedAt: number;\n          }\n        >\n      >,\n    },\n    questions: {\n      pending: {} as Readonly<\n        Record<string, import(\"./types\").OpenCodeQuestionRequest>\n      >,\n      answered: {} as Readonly<\n        Record<\n          string,\n          {\n            request: import(\"./types\").OpenCodeQuestionRequest;\n            answers: readonly import(\"./types\").QuestionAnswer[];\n            respondedAt: number;\n          }\n        >\n      >,\n      rejected: {} as Readonly<\n        Record<\n          string,\n          {\n            request: import(\"./types\").OpenCodeQuestionRequest;\n            rejectedAt: number;\n          }\n        >\n      >,\n    },\n  },\n  unhandledEvents: [],\n  sync: {},\n});\n\nexport const reduceOpenCodeThreadState = (\n  state: OpenCodeThreadState,\n  event: OpenCodeStateEvent,\n): OpenCodeThreadState => {\n  switch (event.type) {\n    case \"history.loading\":\n      return {\n        ...state,\n        loadState: { type: \"loading\" },\n      };\n\n    case \"history.loaded\":\n      return historyLoaded(state, event.session, event.messages);\n\n    case \"history.failed\":\n      return {\n        ...state,\n        loadState: { type: \"error\", error: event.error },\n      };\n\n    case \"run.started\":\n      return {\n        ...state,\n        runState: { type: \"streaming\" },\n        sessionStatus: { type: \"busy\" },\n      };\n\n    case \"run.cancelling\":\n      return {\n        ...state,\n        runState: { type: \"cancelling\" },\n      };\n\n    case \"run.reverting\":\n      return {\n        ...state,\n        runState: { type: \"reverting\" },\n      };\n\n    case \"run.failed\":\n      return {\n        ...state,\n        runState: { type: \"error\", error: event.error },\n      };\n\n    case \"session.updated\":\n      return {\n        ...state,\n        session: event.session,\n        sync: {\n          ...state.sync,\n          lastEventAt: Date.now(),\n        },\n      };\n\n    case \"session.status\":\n      return {\n        ...state,\n        sessionStatus: event.status,\n        runState:\n          event.status.type === \"idle\"\n            ? { type: \"idle\" }\n            : state.runState.type === \"cancelling\" ||\n                state.runState.type === \"reverting\"\n              ? state.runState\n              : { type: \"streaming\" },\n        sync: {\n          ...state.sync,\n          lastEventAt: Date.now(),\n        },\n      };\n\n    case \"session.idle\":\n      return {\n        ...state,\n        sessionStatus: { type: \"idle\" },\n        runState: { type: \"idle\" },\n        sync: {\n          ...state.sync,\n          lastEventAt: Date.now(),\n        },\n      };\n\n    case \"session.compacted\":\n      return {\n        ...state,\n        sync: {\n          ...state.sync,\n          lastCompactionAt: Date.now(),\n          lastEventAt: Date.now(),\n        },\n      };\n\n    case \"message.updated\": {\n      const pendingMatch =\n        event.info.role === \"user\"\n          ? findPendingMatchByMessageInfo(state, event.info)\n          : undefined;\n\n      let nextState = upsertMessage(state, event.info.id, (current) => ({\n        id: event.info.id,\n        info: event.info,\n        parts: current?.parts ?? [],\n        shadowParts:\n          current?.shadowParts ??\n          (pendingMatch && (current?.parts?.length ?? 0) === 0\n            ? pendingMatch.parts\n            : undefined),\n      }));\n\n      if (pendingMatch) {\n        nextState = removePending(nextState, pendingMatch.clientId);\n      }\n\n      return {\n        ...nextState,\n        sync: {\n          ...nextState.sync,\n          lastEventAt: Date.now(),\n        },\n      };\n    }\n\n    case \"message.removed\": {\n      if (!(event.messageId in state.messagesById)) return state;\n      const messagesById = { ...state.messagesById };\n      delete messagesById[event.messageId];\n      return {\n        ...state,\n        messagesById,\n        messageOrder: state.messageOrder.filter((id) => id !== event.messageId),\n        sync: {\n          ...state.sync,\n          lastEventAt: Date.now(),\n        },\n      };\n    }\n\n    case \"part.updated\": {\n      const nextState = updateExistingMessage(\n        state,\n        event.messageId,\n        (current) => ({\n          id: event.messageId,\n          info: current.info,\n          parts: upsertMessagePart(current.parts, event.part),\n          shadowParts: current.shadowParts,\n        }),\n      );\n\n      if (nextState === state) return state;\n\n      return {\n        ...nextState,\n        ...activityFromPartEvent(state),\n        sync: {\n          ...state.sync,\n          lastEventAt: Date.now(),\n        },\n      };\n    }\n\n    case \"part.delta\": {\n      const current = state.messagesById[event.messageId];\n      const nextParts = current\n        ? applyMessagePartDelta(\n            current.parts,\n            event.partId,\n            event.field,\n            event.delta,\n          )\n        : null;\n\n      if (!current || !nextParts) return state;\n\n      return {\n        ...updateExistingMessage(state, event.messageId, () => ({\n          ...current,\n          parts: nextParts,\n        })),\n        ...activityFromPartEvent(state),\n        sync: {\n          ...state.sync,\n          lastEventAt: Date.now(),\n        },\n      };\n    }\n\n    case \"part.removed\": {\n      const nextState = updateExistingMessage(\n        state,\n        event.messageId,\n        (current) => ({\n          id: event.messageId,\n          info: current.info,\n          parts: removeMessagePart(current.parts, event.partId),\n          shadowParts: current.shadowParts,\n        }),\n      );\n\n      if (nextState === state) return state;\n\n      return {\n        ...nextState,\n        sync: {\n          ...state.sync,\n          lastEventAt: Date.now(),\n        },\n      };\n    }\n\n    case \"permission.asked\":\n      return {\n        ...state,\n        interactions: {\n          ...state.interactions,\n          permissions: {\n            ...state.interactions.permissions,\n            pending: {\n              ...state.interactions.permissions.pending,\n              [event.request.id]: event.request,\n            },\n          },\n        },\n        sync: {\n          ...state.sync,\n          lastEventAt: Date.now(),\n        },\n      };\n\n    case \"permission.replied\": {\n      const pending = { ...state.interactions.permissions.pending };\n      const request = pending[event.permissionId];\n      delete pending[event.permissionId];\n      if (!request) return state;\n\n      return {\n        ...state,\n        interactions: {\n          ...state.interactions,\n          permissions: {\n            pending,\n            resolved: {\n              ...state.interactions.permissions.resolved,\n              [event.permissionId]: {\n                request,\n                reply: event.reply,\n                respondedAt: Date.now(),\n              },\n            },\n          },\n        },\n        sync: {\n          ...state.sync,\n          lastEventAt: Date.now(),\n        },\n      };\n    }\n\n    case \"question.asked\":\n      return {\n        ...state,\n        interactions: {\n          ...state.interactions,\n          questions: {\n            ...state.interactions.questions,\n            pending: {\n              ...state.interactions.questions.pending,\n              [event.request.id]: event.request,\n            },\n          },\n        },\n        sync: {\n          ...state.sync,\n          lastEventAt: Date.now(),\n        },\n      };\n\n    case \"question.replied\": {\n      const pending = { ...state.interactions.questions.pending };\n      const request = pending[event.questionId];\n      delete pending[event.questionId];\n      if (!request) return state;\n\n      return {\n        ...state,\n        interactions: {\n          ...state.interactions,\n          questions: {\n            ...state.interactions.questions,\n            pending,\n            answered: {\n              ...state.interactions.questions.answered,\n              [event.questionId]: {\n                request,\n                answers: event.answers,\n                respondedAt: Date.now(),\n              },\n            },\n          },\n        },\n        sync: {\n          ...state.sync,\n          lastEventAt: Date.now(),\n        },\n      };\n    }\n\n    case \"question.rejected\": {\n      const pending = { ...state.interactions.questions.pending };\n      const request = pending[event.questionId];\n      delete pending[event.questionId];\n      if (!request) return state;\n\n      return {\n        ...state,\n        interactions: {\n          ...state.interactions,\n          questions: {\n            ...state.interactions.questions,\n            pending,\n            rejected: {\n              ...state.interactions.questions.rejected,\n              [event.questionId]: {\n                request,\n                rejectedAt: Date.now(),\n              },\n            },\n          },\n        },\n        sync: {\n          ...state.sync,\n          lastEventAt: Date.now(),\n        },\n      };\n    }\n\n    case \"unhandled.event\":\n      return {\n        ...state,\n        unhandledEvents: [\n          ...state.unhandledEvents.slice(-(MAX_UNHANDLED_EVENTS - 1)),\n          event.event,\n        ],\n        sync: {\n          ...state.sync,\n          lastEventAt: Date.now(),\n        },\n      };\n\n    case \"local.message.queued\":\n      return {\n        ...state,\n        pendingUserMessages: {\n          ...state.pendingUserMessages,\n          [event.pending.clientId]: event.pending,\n        },\n      };\n\n    case \"local.message.reconciled\":\n      return removePending(state, event.clientId);\n\n    case \"local.message.failed\": {\n      const current = state.pendingUserMessages[event.clientId];\n      if (!current) return state;\n      return {\n        ...state,\n        pendingUserMessages: {\n          ...state.pendingUserMessages,\n          [event.clientId]: {\n            ...current,\n            status: \"failed\",\n            error: event.error,\n          },\n        },\n        runState: { type: \"error\", error: event.error },\n      };\n    }\n  }\n};\n\n/** Stable placeholder state used before a session controller is attached. */\nexport const EMPTY_OPENCODE_THREAD_STATE =\n  createOpenCodeThreadState(\"__pending__\");\n"],"mappings":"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"}
 \ No newline at end of file
 diff --git a/dist/types.d.ts b/dist/types.d.ts
-index 20262e5..f6a6390 100644
+index 20262e5..ac5ff59 100644
 --- a/dist/types.d.ts
 +++ b/dist/types.d.ts
 @@ -1,3 +1,4 @@
@@ -1717,7 +1802,7 @@ index 20262e5..f6a6390 100644
  import { AppendMessage, AppendMessage as AppendMessage$1, AssistantRuntime, AttachmentAdapter, DictationAdapter, ExternalStoreSharedOptions, FeedbackAdapter, RealtimeVoiceAdapter, SpeechSynthesisAdapter, ThreadMessageLike, ThreadMessageLike as ThreadMessageLike$1, ThreadUserMessagePart, ThreadUserMessagePart as ThreadUserMessagePart$1 } from "@assistant-ui/react";
  import { AssistantMessage, Event, EventMessagePartDelta, FilePart, GlobalSession, Message, Message as Message$1, Model, OpencodeClient, OpencodeClient as OpencodeClient$1, OpencodeClientConfig, Part, Part as Part$1, PermissionRequest, PermissionRequest as PermissionRequest$1, Provider, QuestionAnswer, QuestionAnswer as QuestionAnswer$1, QuestionRequest, QuestionRequest as QuestionRequest$1, ReasoningPart, Session, Session as Session$1, SessionStatus, SessionStatus as SessionStatus$1, SnapshotPart, StepFinishPart, StepStartPart, TextPart, ToolPart, ToolState, UserMessage } from "@opencode-ai/sdk/v2/client";
  //#region src/types.d.ts
-@@ -69,11 +70,25 @@ type OpenCodeUnhandledEvent = {
+@@ -69,12 +70,35 @@ type OpenCodeUnhandledEvent = {
    properties: Record<string, unknown>;
    seenAt: number;
  };
@@ -1741,9 +1826,19 @@ index 20262e5..f6a6390 100644
 +  /** Absent means complete. */
 +  olderHistory?: OpenCodeOlderHistory;
    runState: OpenCodeRunState;
++  /**
++   * Why the latest send failed before reaching the server (a refused
++   * prompt), which leaves no `session.error` for the main process to record.
++   * Absent while none; outlives the idle that follows and clears when the
++   * next turn starts.
++   */
++  turnError?: {
++    error: unknown;
++  };
    messageOrder: readonly string[];
    messagesById: Readonly<Record<string, OpenCodeServerMessage>>;
-@@ -116,6 +131,34 @@ type OpenCodeUserMessageOptions = {
+   childSessionsById: Readonly<Record<string, OpenCodeThreadState>>;
+@@ -116,6 +140,34 @@ type OpenCodeUserMessageOptions = {
    agent?: string | undefined;
    noReply?: boolean | undefined;
  };
@@ -1778,7 +1873,7 @@ index 20262e5..f6a6390 100644
  type OpenCodeRuntimeOptions = ExternalStoreSharedOptions & {
    /**
     * Called whenever the active thread's canonical (remote) ID changes, so the
-@@ -127,6 +170,7 @@ type OpenCodeRuntimeOptions = ExternalStoreSharedOptions & {
+@@ -127,6 +179,7 @@ type OpenCodeRuntimeOptions = ExternalStoreSharedOptions & {
     */
    onThreadIdChange?: ((threadId: string | undefined) => void) | undefined;
    client?: OpencodeClient$1;
@@ -1786,7 +1881,7 @@ index 20262e5..f6a6390 100644
    baseUrl?: string | undefined;
    initialSessionId?: string | undefined;
    defaultModel?: {
-@@ -135,6 +179,14 @@ type OpenCodeRuntimeOptions = ExternalStoreSharedOptions & {
+@@ -135,6 +188,14 @@ type OpenCodeRuntimeOptions = ExternalStoreSharedOptions & {
    } | undefined;
    defaultAgent?: string | undefined;
    onError?: (error: unknown) => void;
@@ -1801,7 +1896,7 @@ index 20262e5..f6a6390 100644
    adapters?: {
      attachments?: AttachmentAdapter;
      speech?: SpeechSynthesisAdapter;
-@@ -156,12 +208,15 @@ type OpenCodeRuntimeExtras = {
+@@ -156,12 +217,15 @@ type OpenCodeRuntimeExtras = {
    replyToPermission: (permissionId: string, response: OpenCodePermissionResponse) => Promise<void>;
    replyToQuestion: (questionId: string, answers: readonly QuestionAnswer$1[]) => Promise<void>;
    rejectQuestion: (questionId: string) => Promise<void>;
@@ -1817,7 +1912,7 @@ index 20262e5..f6a6390 100644
    raw: unknown;
    properties: Record<string, unknown>;
  };
-@@ -171,6 +226,14 @@ type OpenCodeStateEvent = {
+@@ -171,6 +235,14 @@ type OpenCodeStateEvent = {
    type: "history.loaded";
    session: Session$1 | null;
    messages: readonly MessageWithParts[];
@@ -1832,7 +1927,17 @@ index 20262e5..f6a6390 100644
  } | {
    type: "history.failed";
    error: unknown;
-@@ -270,5 +333,5 @@ type OpenCodePartPayload = {
+@@ -195,6 +267,9 @@ type OpenCodeStateEvent = {
+ } | {
+   type: "run.failed";
+   error: unknown;
++} | {
++  type: "turn.failed";
++  error: unknown;
+ } | {
+   type: "message.updated";
+   info: Message$1;
+@@ -270,5 +345,5 @@ type OpenCodePartPayload = {
  };
  type OpenCodeProjectedThreadMessage = ThreadMessageLike$1;
  //#endregion
@@ -2454,7 +2559,7 @@ index 4acaaa7..8576332 100644
          }
          if (abortController.signal.aborted || this.stopped) {
 diff --git a/src/OpenCodeThreadController.ts b/src/OpenCodeThreadController.ts
-index 5ebfe4f..2e4b8e2 100644
+index 5ebfe4f..d31e4c9 100644
 --- a/src/OpenCodeThreadController.ts
 +++ b/src/OpenCodeThreadController.ts
 @@ -216,13 +216,79 @@ const isSupportedDelta = (
@@ -2859,6 +2964,15 @@ index 5ebfe4f..2e4b8e2 100644
        },
        OPEN_CODE_REQUEST_OPTIONS,
      );
+@@ -803,7 +1003,7 @@ export class OpenCodeThreadController implements OpenCodeThreadControllerLike {
+       case "session.error":
+         if (event.properties.error !== undefined) {
+           this.dispatch({
+-            type: "run.failed",
++            type: "turn.failed",
+             error: event.properties.error,
+           });
+           return;
 @@ -963,6 +1163,7 @@ export class OpenCodeThreadController implements OpenCodeThreadControllerLike {
    }
  
@@ -4170,7 +4284,7 @@ index b1ea661..84c5679 100644
    },
  });
 diff --git a/src/openCodeThreadState.ts b/src/openCodeThreadState.ts
-index 36f2d25..7869e0f 100644
+index 36f2d25..844177f 100644
 --- a/src/openCodeThreadState.ts
 +++ b/src/openCodeThreadState.ts
 @@ -1,6 +1,7 @@
@@ -4364,7 +4478,67 @@ index 36f2d25..7869e0f 100644
  
      case "history.failed":
        return {
-@@ -444,11 +551,7 @@ export const reduceOpenCodeThreadState = (
+@@ -310,12 +417,14 @@ export const reduceOpenCodeThreadState = (
+         loadState: { type: "error", error: event.error },
+       };
+ 
+-    case "run.started":
++    case "run.started": {
++      const { turnError: _cleared, ...rest } = state;
+       return {
+-        ...state,
++        ...rest,
+         runState: { type: "streaming" },
+         sessionStatus: { type: "busy" },
+       };
++    }
+ 
+     case "run.cancelling":
+       return {
+@@ -335,6 +444,18 @@ export const reduceOpenCodeThreadState = (
+         runState: { type: "error", error: event.error },
+       };
+ 
++    // The turn is over: run.started marked the session busy locally, and a
++    // prompt that fails before the loop starts (no model to resolve, say)
++    // never sends the idle that would clear it. The error itself is not kept
++    // here: the main process records the session's `session.error` as the
++    // chat's lastError, which the transcript shows and a reload keeps.
++    case "turn.failed":
++      return {
++        ...state,
++        runState: { type: "error", error: event.error },
++        sessionStatus: { type: "idle" },
++      };
++
+     case "session.updated":
+       return {
+         ...state,
+@@ -345,9 +466,13 @@ export const reduceOpenCodeThreadState = (
+         },
+       };
+ 
+-    case "session.status":
++    case "session.status": {
++      // A turn the server started (from any client) supersedes the last
++      // turn's error; an idle keeps it.
++      const { turnError, ...rest } = state;
+       return {
+-        ...state,
++        ...rest,
++        ...(event.status.type === "idle" && turnError ? { turnError } : {}),
+         sessionStatus: event.status,
+         runState:
+           event.status.type === "idle"
+@@ -361,6 +486,7 @@ export const reduceOpenCodeThreadState = (
+           lastEventAt: Date.now(),
+         },
+       };
++    }
+ 
+     case "session.idle":
+       return {
+@@ -444,11 +570,7 @@ export const reduceOpenCodeThreadState = (
  
        return {
          ...nextState,
@@ -4377,7 +4551,7 @@ index 36f2d25..7869e0f 100644
          sync: {
            ...state.sync,
            lastEventAt: Date.now(),
-@@ -474,11 +577,7 @@ export const reduceOpenCodeThreadState = (
+@@ -474,11 +596,7 @@ export const reduceOpenCodeThreadState = (
            ...current,
            parts: nextParts,
          })),
@@ -4390,8 +4564,17 @@ index 36f2d25..7869e0f 100644
          sync: {
            ...state.sync,
            lastEventAt: Date.now(),
+@@ -674,6 +792,8 @@ export const reduceOpenCodeThreadState = (
+           },
+         },
+         runState: { type: "error", error: event.error },
++        sessionStatus: { type: "idle" },
++        turnError: { error: event.error },
+       };
+     }
+   }
 diff --git a/src/types.ts b/src/types.ts
-index a87d890..83109cc 100644
+index a87d890..baec4ce 100644
 --- a/src/types.ts
 +++ b/src/types.ts
 @@ -11,6 +11,7 @@ import type {
@@ -4414,7 +4597,7 @@ index a87d890..83109cc 100644
  
  export type {
    AssistantMessage,
-@@ -117,11 +123,22 @@ export type OpenCodeUnhandledEvent = {
+@@ -117,12 +123,30 @@ export type OpenCodeUnhandledEvent = {
    seenAt: number;
  };
  
@@ -4435,9 +4618,17 @@ index a87d890..83109cc 100644
 +  /** Absent means complete. */
 +  olderHistory?: OpenCodeOlderHistory;
    runState: OpenCodeRunState;
++  /**
++   * Why the latest send failed before reaching the server (a refused
++   * prompt), which leaves no `session.error` for the main process to record.
++   * Absent while none; outlives the idle that follows and clears when the
++   * next turn starts.
++   */
++  turnError?: { error: unknown };
    messageOrder: readonly string[];
    messagesById: Readonly<Record<string, OpenCodeServerMessage>>;
-@@ -183,6 +200,36 @@ export type OpenCodeUserMessageOptions = {
+   childSessionsById: Readonly<Record<string, OpenCodeThreadState>>;
+@@ -183,6 +207,36 @@ export type OpenCodeUserMessageOptions = {
    noReply?: boolean | undefined;
  };
  
@@ -4474,7 +4665,7 @@ index a87d890..83109cc 100644
  export type OpenCodeRuntimeOptions = ExternalStoreSharedOptions & {
    /**
     * Called whenever the active thread's canonical (remote) ID changes, so the
-@@ -194,6 +241,7 @@ export type OpenCodeRuntimeOptions = ExternalStoreSharedOptions & {
+@@ -194,6 +248,7 @@ export type OpenCodeRuntimeOptions = ExternalStoreSharedOptions & {
     */
    onThreadIdChange?: ((threadId: string | undefined) => void) | undefined;
    client?: OpencodeClient;
@@ -4482,7 +4673,7 @@ index a87d890..83109cc 100644
    baseUrl?: string | undefined;
    initialSessionId?: string | undefined;
    defaultModel?:
-@@ -204,6 +252,16 @@ export type OpenCodeRuntimeOptions = ExternalStoreSharedOptions & {
+@@ -204,6 +259,16 @@ export type OpenCodeRuntimeOptions = ExternalStoreSharedOptions & {
      | undefined;
    defaultAgent?: string | undefined;
    onError?: (error: unknown) => void;
@@ -4499,7 +4690,7 @@ index a87d890..83109cc 100644
    adapters?:
      | {
          attachments?: AttachmentAdapter;
-@@ -234,6 +292,8 @@ export type OpenCodeRuntimeExtras = {
+@@ -234,6 +299,8 @@ export type OpenCodeRuntimeExtras = {
      answers: readonly QuestionAnswer[],
    ) => Promise<void>;
    rejectQuestion: (questionId: string) => Promise<void>;
@@ -4508,7 +4699,7 @@ index a87d890..83109cc 100644
  };
  
  export type OpenCodeRuntime = AssistantRuntime;
-@@ -243,6 +303,7 @@ export type OpenCodeThreadStateSelector<T> = (state: OpenCodeThreadState) => T;
+@@ -243,6 +310,7 @@ export type OpenCodeThreadStateSelector<T> = (state: OpenCodeThreadState) => T;
  export type OpenCodeServerEvent = {
    type: string;
    sessionId: string | undefined;
@@ -4516,7 +4707,7 @@ index a87d890..83109cc 100644
    raw: unknown;
    properties: Record<string, unknown>;
  };
-@@ -255,7 +316,14 @@ export type OpenCodeStateEvent =
+@@ -255,7 +323,14 @@ export type OpenCodeStateEvent =
        type: "history.loaded";
        session: Session | null;
        messages: readonly MessageWithParts[];
@@ -4531,6 +4722,14 @@ index a87d890..83109cc 100644
    | { type: "history.failed"; error: unknown }
    | { type: "session.updated"; session: Session }
    | { type: "session.status"; status: SessionStatus }
+@@ -265,6 +340,7 @@ export type OpenCodeStateEvent =
+   | { type: "run.cancelling" }
+   | { type: "run.reverting" }
+   | { type: "run.failed"; error: unknown }
++  | { type: "turn.failed"; error: unknown }
+   | { type: "message.updated"; info: Message }
+   | { type: "message.removed"; messageId: string }
+   | {
 diff --git a/src/useOpenCodeRuntime.ts b/src/useOpenCodeRuntime.ts
 index 66a324b..b389a14 100644
 --- a/src/useOpenCodeRuntime.ts

@@ -5,8 +5,9 @@ import { CHAT_PLUGIN_ID, Drafts, type WorkSessionDrafts } from "../../contracts"
 
 /**
  * The `drafts` domain object: unsent composer text by work session and agent
- * pane, in main so the pane starts from it in any window. In memory only, as
- * before. A removed work session takes its drafts with it.
+ * pane, plus the New Session page's own draft, in main so the composer starts
+ * from it in any window. In memory only, as before. A removed work session
+ * takes its drafts with it.
  */
 export function activateDrafts(sdk: PluginSdk): void {
 	sdk.domainObjects.provide(Drafts, (ctx) => ({
@@ -16,10 +17,20 @@ export function activateDrafts(sdk: PluginSdk): void {
 				if (caller.pluginId !== CHAT_PLUGIN_ID) {
 					throw new KernelError("PERMISSION_DENIED", "Only kilo.chat keeps composer drafts.");
 				}
+				if (!workSessionId) {
+					const next = text || undefined;
+					if (ctx.state.newSession === next) return;
+					const { newSession: _previous, ...rest } = ctx.state;
+					ctx.setState(next ? { ...rest, newSession: next } : rest);
+					return;
+				}
 				const { [workSessionId]: previous, ...others } = ctx.state.drafts;
 				const next = withDraft(previous, paneId, text);
 				if (sameDrafts(previous, next)) return;
-				ctx.setState({ drafts: next ? { ...others, [workSessionId]: next } : others });
+				ctx.setState({
+					...ctx.state,
+					drafts: next ? { ...others, [workSessionId]: next } : others,
+				});
 			},
 		},
 		start() {
@@ -33,6 +44,7 @@ export function activateDrafts(sdk: PluginSdk): void {
 						const drafts = ctx.state.drafts;
 						if (Object.keys(drafts).every((id) => live.has(id))) return;
 						ctx.setState({
+							...ctx.state,
 							drafts: Object.fromEntries(Object.entries(drafts).filter(([id]) => live.has(id))),
 						});
 					};

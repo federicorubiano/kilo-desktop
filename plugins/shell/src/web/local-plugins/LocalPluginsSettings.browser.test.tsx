@@ -201,7 +201,7 @@ describe("Local plugins settings", () => {
 				version: "0.1.0",
 			},
 			main: {
-				activate() {
+				register() {
 					throw new Error("Nope.");
 				},
 			},

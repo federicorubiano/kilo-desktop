@@ -40,4 +40,28 @@ test.describe("Side menu view options @packaged", () => {
 		await sessionListPage.reloadWindow();
 		await sessionListPage.verifyRowOrder([OLDER, NEWER]);
 	});
+
+	// The list adopts what another window writes to its key, so two windows
+	// never disagree about the view. A popped-out board is the second window:
+	// only the main window has a session list of its own.
+	test("Verify the list adopts the ordering another window chooses", async ({
+		sidemenuPage,
+		sessionListPage,
+	}) => {
+		seeded = await sessionListPage.seedSessions([OLDER, NEWER]);
+		await sessionListPage.reloadWindow();
+		await sessionListPage.verifyRowOrder([NEWER, OLDER]);
+
+		const secondWindow = await sidemenuPage.openSecondWindow();
+		try {
+			await sidemenuPage.writeViewFromWindow(secondWindow, {
+				grouping: "lifecycle",
+				ordering: "title",
+			});
+
+			await sessionListPage.verifyRowOrder([OLDER, NEWER]);
+		} finally {
+			await sidemenuPage.closeSecondWindows();
+		}
+	});
 });

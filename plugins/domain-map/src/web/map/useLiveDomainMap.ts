@@ -8,7 +8,7 @@ import type { Activity } from "./activity";
 import { ActivityLog, type ActivityEntry } from "./activity-log";
 import { DomainMapScene } from "./DomainMapScene";
 import { deliveryOf, type DomainMap } from "./model";
-import { useMapPreferences } from "./preferences";
+import { effectiveMapPreferences, useMapPreferences } from "./preferences";
 import { useDomainMap } from "./useDomainMap";
 
 /** How often the live log re-renders while activity streams in. */
@@ -131,42 +131,50 @@ export function useLiveDomainMap({
 	readonly onSelect: (domainId: string | null) => void;
 }): LiveDomainMap {
 	const preferences = useMapPreferences();
+	const effective = effectiveMapPreferences(preferences);
 	const map = useDomainMap({
-		includeUnprovided: preferences.includeUnprovided,
-		includePoints: preferences.showPoints,
+		includeDomains: effective.showDomains,
+		includeSubscriptions: effective.showSubscriptions,
+		includeAllPlugins: effective.showPlugins && !effective.showSubscriptions,
+		includeUnprovided: effective.includeUnprovided,
+		includePoints: effective.showPoints,
 	});
 	const { canvasRef, scene, failure } = useScene(onSelect);
 	const [log] = useState(() => new ActivityLog());
 	const [entries, setEntries] = useState<readonly ActivityEntry[]>([]);
 
+	const trafficActive = effective.showEvents || effective.showState;
 	useEffect(() => scene?.show(map), [scene, map]);
 	useEffect(() => scene?.select(selected), [scene, selected]);
 	useEffect(() => {
-		if (scene) scene.setPaused(!preferences.live);
-	}, [scene, preferences.live]);
+		if (scene) scene.setPaused(!trafficActive);
+	}, [scene, trafficActive]);
 	useEffect(() => {
-		if (scene) scene.setAutoRotate(preferences.rotate);
-	}, [scene, preferences.rotate]);
+		if (scene) scene.setAutoRotate(effective.rotate);
+	}, [scene, effective.rotate]);
 	useEffect(() => {
-		if (scene) scene.setShowPlugins(preferences.showPlugins);
-	}, [scene, preferences.showPlugins]);
+		if (scene) scene.setShowPlugins(effective.showPlugins);
+	}, [scene, effective.showPlugins]);
 	useEffect(() => {
-		if (scene) scene.setShowUses(preferences.showUses);
-	}, [scene, preferences.showUses]);
+		if (scene) scene.setShowEventUses(effective.showEventUses);
+	}, [scene, effective.showEventUses]);
 	useEffect(() => {
-		if (scene) scene.setShowCopies(preferences.showCopies);
-	}, [scene, preferences.showCopies]);
+		if (scene) scene.setShowStateUses(effective.showStateUses);
+	}, [scene, effective.showStateUses]);
 	useEffect(() => {
-		if (scene) scene.setOnlyActive(preferences.onlyActive);
-	}, [scene, preferences.onlyActive]);
+		if (scene) scene.setShowCopies(effective.showCopies);
+	}, [scene, effective.showCopies]);
+	useEffect(() => {
+		if (scene) scene.setShowFeeds(effective.showFeeds);
+	}, [scene, effective.showFeeds]);
 
-	const latest = useLatestRef({ map, scene, preferences });
+	const latest = useLatestRef({ map, scene, effective });
 	const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 	useEffect(() => () => clearTimeout(timer.current), []);
 	useDomainActivity(map, (activity) => {
 		const current = latest.current;
-		if (!current.preferences.live) return;
-		if (activity.kind === "state" && !current.preferences.showState) return;
+		if (activity.kind === "event" && !current.effective.showEvents) return;
+		if (activity.kind === "state" && !current.effective.showState) return;
 		let recipients: number;
 		if (current.scene) {
 			recipients = current.scene.deliver(activity);

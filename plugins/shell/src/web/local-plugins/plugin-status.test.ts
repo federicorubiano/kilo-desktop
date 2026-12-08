@@ -59,8 +59,8 @@ describe("localPluginStatus", () => {
 
 	it("reports a plugin that loaded but failed to start, with the kernel's reason", () => {
 		expect(
-			localPluginStatus(record(), { state: "failed", errors: ["activate() threw: nope"] }, true),
-		).toEqual({ label: "Failed to start", kind: "problem", message: "activate() threw: nope" });
+			localPluginStatus(record(), { state: "failed", errors: ["register() threw: nope"] }, true),
+		).toEqual({ label: "Failed to start", kind: "problem", message: "register() threw: nope" });
 		expect(
 			localPluginStatus(record(), { state: "unresolved", errors: ["Needs kilo.ghost"] }, true),
 		).toMatchObject({ label: "Can't start", message: "Needs kilo.ghost" });

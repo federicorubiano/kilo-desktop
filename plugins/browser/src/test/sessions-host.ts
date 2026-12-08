@@ -142,7 +142,7 @@ export function createSessionsHost(options: SessionsHostOptions = {}): SessionsH
 	}
 
 	const entry: PluginEntry = definePlugin({
-		activate(sdk) {
+		register(sdk) {
 			sdkRef = sdk;
 			const { authorize } = options;
 			if (authorize) {

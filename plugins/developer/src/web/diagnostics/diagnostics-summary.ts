@@ -1,7 +1,7 @@
 import {
 	KERNEL_OWNER,
+	KernelDaemon,
 	KernelFlag,
-	KernelService,
 	ownerOf,
 	qualify,
 	type Kernel,
@@ -41,9 +41,9 @@ export interface IssueRecord {
 	readonly pluginId?: string | undefined;
 }
 
-type ServiceMetadata = MetadataOf<typeof KernelService>;
+type DaemonMetadata = MetadataOf<typeof KernelDaemon>;
 
-const START_ON: Record<ServiceMetadata["startOn"], string> = {
+const START_ON: Record<DaemonMetadata["startOn"], string> = {
 	activation: "When its plugin activates",
 	"window-shown": "After the window shows",
 	"first-use": "On first use",
@@ -172,17 +172,12 @@ export function summarizeKernel(
 	];
 }
 
-export function serviceKindLabel(kind: string): string {
-	return kind === "daemon" ? "Daemon" : "Task";
-}
-
-/** How a supervised service runs, from its contribution and live record. */
-export function summarizeService(
+/** How a supervised daemon runs, from its contribution and live record. */
+export function summarizeDaemon(
 	kernel: Kernel,
 	key: string,
 	record: {
 		readonly pluginId: string;
-		readonly kind: string;
 		readonly restarts: number;
 		readonly progress?: string | undefined;
 		readonly error?: string | undefined;
@@ -191,14 +186,13 @@ export function summarizeService(
 ): readonly DetailItem[] {
 	const contribution = kernel.discovery.contributions.find(
 		(candidate) =>
-			candidate.pointId === KernelService.id &&
+			candidate.pointId === KernelDaemon.id &&
 			qualify(candidate.pluginId, candidate.entry.id) === key,
 	);
-	const metadata = contribution?.entry.metadata as ServiceMetadata | undefined;
+	const metadata = contribution?.entry.metadata as DaemonMetadata | undefined;
 	const restart = metadata?.restart;
 	return [
 		{ label: "Plugin", values: [ownerLink(record.pluginId)] },
-		{ label: "Kind", values: [text(serviceKindLabel(record.kind))] },
 		...item("Starts", metadata ? [text(START_ON[metadata.startOn])] : []),
 		...item(
 			"Restart policy",

@@ -176,7 +176,7 @@ describe("packaged production dependencies", () => {
 			"utf8",
 		);
 		const runPackaging = readFileSync(path.join(desktopRoot, "config/run-packaging.ts"), "utf8");
-		expect(publish).toContain("pnpm --filter @kilo-desktop/desktop run publish -- --dry-run");
+		expect(publish).toContain("uses: ./.github/workflows/publish_macos_sts.yml");
 		const smoke = parse(
 			readFileSync(
 				path.join(workspaceRoot, ".github/workflows/smoke_release_candidate.yml"),
@@ -196,8 +196,8 @@ describe("packaged production dependencies", () => {
 			smokeSteps.some((step) => step.run?.includes("config/install-release-artifact.ts")),
 		).toBe(true);
 		expect(publish).not.toContain("run release:smoke");
-		expect(publish).toContain("target: windows-arm64");
 		expect(publish).toContain("windows-11-vs2026-arm");
+		expect(publish).toContain("needs.sentry_sts.outputs.windows_arm64");
 		expect(publish).toContain("needs.smoke_windows_arm64.result == 'success'");
 		// pnpm re-inserts `--` before extra script args; Forge must still see --dry-run.
 		expect(runPackaging).toContain("toForgeArgs(forgeArgs)");
@@ -206,7 +206,7 @@ describe("packaged production dependencies", () => {
 	it("shares one Preview build time across artifact and release-note publication", () => {
 		const release = readFileSync(path.join(workspaceRoot, ".github/workflows/release.yml"), "utf8");
 		const publish = readFileSync(
-			path.join(workspaceRoot, ".github/workflows/publish_signed.yml"),
+			path.join(workspaceRoot, ".github/workflows/publish_sentry_sts.yml"),
 			"utf8",
 		);
 
@@ -260,13 +260,14 @@ describe("packaged production dependencies", () => {
 		expect(release).toContain('if [[ "$GITHUB_REF" != "refs/heads/main" ]]; then');
 	});
 
-	it("assumes the AWS publish role only after dependency install and build", () => {
+	it("installs release tooling in a read-only job and assumes the AWS publish role only after staging", () => {
 		const helper = readFileSync(
 			path.join(workspaceRoot, ".github/workflows/publish_helper.yml"),
 			"utf8",
 		);
-		const jobs = helper.split(/\n {2}(?=[a-z_-]+:\n)/);
-		const releaseJob = jobs.find((job) => job.startsWith("release:")) ?? "";
+		const workflow = parse(helper) as Workflow;
+		const prepare = workflow.jobs.prepare_release;
+		const release = workflow.jobs.release;
 		const publishJob = readFileSync(
 			path.join(workspaceRoot, ".github/workflows/publish_signed.yml"),
 			"utf8",
@@ -274,11 +275,105 @@ describe("packaged production dependencies", () => {
 		expect(helper).toContain("uses: ./.github/workflows/publish_signed.yml");
 		expect(helper).not.toContain("./.github/actions/kilo-credentials");
 
-		const assumeRole = releaseJob.indexOf("aws-actions/configure-aws-credentials");
-		expect(releaseJob.indexOf("pnpm install --frozen-lockfile")).toBeLessThan(assumeRole);
-		expect(releaseJob.indexOf("config/stage-release.ts")).toBeLessThan(assumeRole);
-		expect(assumeRole).toBeLessThan(releaseJob.indexOf("publish --from-make"));
+		expect(prepare?.permissions).toEqual({ contents: "read" });
+		expect(prepare?.environment).toBeUndefined();
+		expect(
+			prepare?.steps?.some((step) => step.run?.includes("pnpm install --frozen-lockfile")),
+		).toBe(true);
+
+		expect(release?.needs).toContain("prepare_release");
+		expect(release?.steps?.some((step) => step.run?.includes("pnpm install"))).toBe(false);
+		const releaseSteps = release?.steps ?? [];
+		const verifyDeps = releaseSteps.findIndex((step) =>
+			step.run?.includes("release-node-modules.tar.gz"),
+		);
+		const stage = releaseSteps.findIndex((step) => step.run?.includes("config/stage-release.ts"));
+		const assumeRole = releaseSteps.findIndex((step) =>
+			step.uses?.startsWith("aws-actions/configure-aws-credentials@"),
+		);
+		const publishFeeds = releaseSteps.findIndex((step) =>
+			step.run?.includes("publish --from-make"),
+		);
+		expect(verifyDeps).toBeGreaterThan(-1);
+		expect(verifyDeps).toBeLessThan(stage);
+		expect(stage).toBeLessThan(assumeRole);
+		expect(assumeRole).toBeLessThan(publishFeeds);
 		expect(publishJob).not.toContain("aws-actions/configure-aws-credentials");
+	});
+
+	it("never uses secrets: inherit across workflows and keeps react-doctor PR execution read-only", () => {
+		for (const workflowFile of [
+			"build.yml",
+			"publish_helper.yml",
+			"publish_signed.yml",
+			"publish_sentry_sts.yml",
+			"publish_macos_sts.yml",
+			"build_macos_sts.yml",
+			"release.yml",
+		]) {
+			const text = readFileSync(
+				path.join(workspaceRoot, ".github/workflows", workflowFile),
+				"utf8",
+			);
+			expect(text).not.toContain("secrets: inherit");
+		}
+		const reactDoctor = parse(
+			readFileSync(path.join(workspaceRoot, ".github/workflows/react-doctor.yml"), "utf8"),
+		) as Workflow;
+		expect(reactDoctor.jobs["react-doctor"]?.permissions).toEqual({ contents: "read" });
+		expect(
+			reactDoctor.jobs["post-results"]?.steps?.some((step) =>
+				step.uses?.startsWith("actions/checkout@"),
+			),
+		).toBe(false);
+	});
+
+	// GitHub immutable releases freeze a published release's tag and every asset,
+	// so all uploads have to land on a draft and one last step publishes it.
+	it("publishes the GitHub release only after every asset is attached", () => {
+		const helper = parse(
+			readFileSync(path.join(workspaceRoot, ".github/workflows/publish_helper.yml"), "utf8"),
+		) as Workflow;
+
+		const uploads = Object.entries(helper.jobs)
+			.filter(([, job]) => job.steps?.some((step) => step.run?.includes("gh release upload")))
+			.map(([name]) => name)
+			.sort();
+		// The installers upload from config/publish-track-release.ts inside the
+		// release job; no job may upload after publication.
+		expect(uploads).toEqual(["attach-sbom"]);
+
+		const script = readFileSync(path.join(desktopRoot, "config/publish-track-release.ts"), "utf8");
+		expect(script).toContain("draft: true");
+		expect(script).not.toContain("draft: false");
+
+		const release = helper.jobs.release;
+		expect(release?.outputs?.release_id).toBe("${{ steps.publish.outputs.release_id }}");
+
+		const commands = (script: string | undefined) =>
+			(script ?? "")
+				.split("\n")
+				.filter((line) => !line.trimStart().startsWith("#"))
+				.join("\n");
+
+		const publish = helper.jobs["publish-release"];
+		expect(publish?.needs).toEqual(["release", "attach-sbom"]);
+		expect(publish?.permissions).toEqual({ contents: "write" });
+		expect(publish?.steps).toHaveLength(1);
+		expect(publish?.steps?.[0]?.env?.RELEASE_ID).toBe("${{ needs.release.outputs.release_id }}");
+		expect(commands(publish?.steps?.[0]?.run)).toContain("repos/$GH_REPO/releases/$RELEASE_ID");
+		expect(commands(publish?.steps?.[0]?.run)).not.toContain("/releases/tags/");
+		expect(commands(publish?.steps?.[0]?.run)).toContain("-F draft=false");
+
+		const sbom = helper.jobs["attach-sbom"];
+		expect(sbom?.needs).toEqual(["release", "sbom"]);
+		const sbomAttach = sbom?.steps?.find((step) => step.run?.includes("gh release upload"));
+		// Draft releases 404 on /releases/tags/{tag}; look them up by release id
+		// and refuse to touch a release that already published.
+		expect(sbomAttach?.env?.RELEASE_ID).toBe("${{ needs.release.outputs.release_id }}");
+		expect(commands(sbomAttach?.run)).toContain("repos/$GH_REPO/releases/$RELEASE_ID");
+		expect(commands(sbomAttach?.run)).not.toContain("/releases/tags/");
+		expect(commands(sbomAttach?.run)).toContain(".draft");
 	});
 
 	it("never assumes the AWS publish role from manual builds", () => {
@@ -289,77 +384,64 @@ describe("packaged production dependencies", () => {
 
 	// Install steps don't receive the signing and upload credential values as inputs or environment variables.
 	it("loads signing credentials only after dependency install", () => {
+		const build = readFileSync(path.join(workspaceRoot, ".github/workflows/build.yml"), "utf8");
+		const install = build.indexOf("pnpm install --frozen-lockfile");
+		expect(install).toBeGreaterThan(-1);
+		const windowsSetup = build.indexOf("./.github/actions/setup-windows-codesign");
+		expect(windowsSetup).toBeGreaterThan(install);
+		// The STS package jobs install through setup-sts-packaging, which clears the
+		// OIDC request variables, so no publish workflow installs beside credentials.
 		for (const workflowPath of [
-			".github/workflows/build.yml",
 			".github/workflows/publish_signed.yml",
+			".github/workflows/publish_sentry_sts.yml",
 		]) {
 			const workflow = readFileSync(path.join(workspaceRoot, workflowPath), "utf8");
-			const install = workflow.indexOf("pnpm install --frozen-lockfile");
-			expect(install).toBeGreaterThan(-1);
-			for (const step of [
-				"./.github/actions/setup-macos-codesign",
-				"./.github/actions/setup-windows-codesign",
-			]) {
-				const setup = workflow.indexOf(step);
-				expect(setup).toBeGreaterThan(install);
-			}
+			expect(workflow).not.toContain("pnpm install --frozen-lockfile");
 		}
-		const publish = readFileSync(
-			path.join(workspaceRoot, ".github/workflows/publish_signed.yml"),
-			"utf8",
-		);
-		expect(publish.indexOf("SENTRY_AUTH_TOKEN")).toBeGreaterThan(
-			publish.indexOf("pnpm install --frozen-lockfile"),
-		);
 	});
 
-	it("never exposes the STS workflow identity to the legacy package matrix", () => {
-		for (const [file, job, sourceFile, source, consumers] of [
-			[
-				"build.yml",
-				"build",
-				"build.yml",
-				"needs.secret_source.outputs.source",
-				["build_macos_sts.yml"],
-			],
-			[
-				"publish_signed.yml",
-				"publish",
-				"publish_helper.yml",
-				"inputs.secret_source",
-				["publish_macos_sts.yml", "publish_sentry_sts.yml"],
-			],
-		] as const) {
-			const workflow = parse(
-				readFileSync(path.join(workspaceRoot, ".github/workflows", file), "utf8"),
+	it("signs every build through STS", () => {
+		const build = parse(
+			readFileSync(path.join(workspaceRoot, ".github/workflows/build.yml"), "utf8"),
+		) as Workflow;
+		expect(build.jobs.secret_source).toBeUndefined();
+		expect(build.jobs.mac_sts?.uses).toBe("./.github/workflows/build_macos_sts.yml");
+		expect(build.jobs.mac_sts?.if).toBe("inputs.platform == 'all' || inputs.platform == 'mac'");
+		expect(build.jobs.build?.if).toBe("inputs.platform != 'mac'");
+		const matrixTarget = build.jobs.build?.strategy?.matrix?.target;
+		expect(typeof matrixTarget).toBe("string");
+		expect(matrixTarget).toContain('"windows-arm64"');
+		expect(matrixTarget).not.toContain('"mac"');
+
+		const picker = parse(
+			readFileSync(path.join(workspaceRoot, ".github/workflows/publish_signed.yml"), "utf8"),
+		) as Workflow;
+		expect(picker.jobs.publish).toBeUndefined();
+		expect(picker.jobs.mac_sts?.uses).toBe("./.github/workflows/publish_macos_sts.yml");
+		expect(picker.jobs.sentry_sts?.uses).toBe("./.github/workflows/publish_sentry_sts.yml");
+
+		for (const file of ["build.yml", "publish_helper.yml", "publish_signed.yml"]) {
+			const text = readFileSync(path.join(workspaceRoot, ".github/workflows", file), "utf8");
+			expect(text).not.toContain("DESKTOP_SIGNING_SECRET_SOURCE");
+			expect(text).not.toContain("secret_source");
+			expect(text).not.toContain("./.github/actions/setup-macos-codesign");
+			expect(text).not.toMatch(/secrets\.(OSX|SENTRY)_/);
+		}
+
+		for (const consumer of [
+			"build_macos_sts.yml",
+			"publish_macos_sts.yml",
+			"publish_sentry_sts.yml",
+		]) {
+			const target = parse(
+				readFileSync(path.join(workspaceRoot, ".github/workflows", consumer), "utf8"),
 			) as Workflow;
-			const selectorWorkflow = parse(
-				readFileSync(path.join(workspaceRoot, ".github/workflows", sourceFile), "utf8"),
-			) as Workflow;
-			const selector = selectorWorkflow.jobs.secret_source;
-			expect(selector?.permissions).toEqual({});
-			expect(selector?.steps?.[0]?.env?.SOURCE).toBe("${{ vars.DESKTOP_SIGNING_SECRET_SOURCE }}");
-			expect(selector?.steps?.[0]?.run).toContain('"${SOURCE:-secret}"');
-			const legacy = workflow.jobs[job];
-			expect(legacy?.if).toContain(`${source} == 'secret'`);
-			expect(
-				legacy?.steps?.some((step) => step.uses === "./.github/actions/kilo-credentials"),
-			).toBe(false);
-			for (const consumer of consumers) {
-				const call = Object.values(workflow.jobs).find(
-					(candidate) => candidate.uses === `./.github/workflows/${consumer}`,
+			for (const job of Object.values(target.jobs)) {
+				expect(job.permissions?.["id-token"]).toBe("write");
+				expect(job.steps?.some((step) => step.run?.includes("pnpm install"))).toBe(false);
+				expect(job.steps?.some((step) => step.uses?.startsWith("actions/download-artifact@"))).toBe(
+					false,
 				);
-				expect(call?.if).toContain(`${source} == 'sts'`);
-				const target = parse(
-					readFileSync(path.join(workspaceRoot, ".github/workflows", consumer), "utf8"),
-				) as Workflow;
-				for (const job of Object.values(target.jobs)) {
-					expect(job.permissions?.["id-token"]).toBe("write");
-					expect(job.steps?.some((step) => step.run?.includes("pnpm install"))).toBe(false);
-					expect(
-						job.steps?.some((step) => step.uses?.startsWith("actions/download-artifact@")),
-					).toBe(false);
-				}
 			}
 		}
 		const setup = parse(
@@ -554,10 +636,6 @@ describe("packaged production dependencies", () => {
 			"utf8",
 		);
 		const build = readFileSync(path.join(workspaceRoot, ".github/workflows/build.yml"), "utf8");
-		const publish = readFileSync(
-			path.join(workspaceRoot, ".github/workflows/publish_signed.yml"),
-			"utf8",
-		);
 		expect(cacheElectronRebuild).toContain("apps/desktop/.electron-rebuild-cache");
 		expect(cacheElectronRebuild).toContain("runner.os");
 		expect(cacheElectronRebuild).toContain("runner.arch");
@@ -568,7 +646,6 @@ describe("packaged production dependencies", () => {
 		expect(runE2e).not.toContain("libsecret-1-dev");
 		expect(runE2e).not.toContain("pkg-config");
 		expect(build).toContain("./.github/actions/cache-electron-rebuild");
-		expect(publish).toContain("./.github/actions/cache-electron-rebuild");
 	});
 
 	it("ships kilo.core's Kilo CLI as an app resource outside ASAR", () => {
@@ -664,7 +741,7 @@ describe("packaged production dependencies", () => {
 	it.each([
 		".github/workflows/build.yml",
 		".github/workflows/publish_helper.yml",
-		".github/workflows/publish_signed.yml",
+		".github/workflows/smoke_release_candidate.yml",
 		".github/workflows/sbom.yml",
 	])("%s installs packages into a fresh pnpm store", (file) => {
 		const workflow = parse(readFileSync(path.join(workspaceRoot, file), "utf8")) as Workflow;
@@ -683,6 +760,10 @@ interface Workflow {
 		{
 			if?: string;
 			uses?: string;
+			needs?: string | string[];
+			strategy?: { matrix?: Record<string, unknown> };
+			environment?: unknown;
+			outputs?: Record<string, string>;
 			permissions?: Record<string, string>;
 			steps?: {
 				id?: string;

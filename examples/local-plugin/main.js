@@ -4,7 +4,7 @@ import { definePlugin, mainHost } from "@kilo-desktop/kernel";
 import { Counter } from "./contracts.js";
 
 export default definePlugin({
-	activate(sdk) {
+	register(sdk) {
 		const store = mainHost(sdk).storage.kv({ namespace: "counter", defaults: { count: 0 } });
 		sdk.domainObjects.provide(Counter, (ctx) => ({
 			initialState: { count: store.get("count") },

@@ -18,8 +18,10 @@ import { PERMISSION_AUTO_ANSWER_TIMEOUT_MS } from "@kilo-desktop/plugin-work-ses
 import {
 	AUTO_APPROVE_TOOL_APPROVAL_ID,
 	AutoApprove,
+	autoAnswerPolicy,
 	CHAT_PLUGIN_ID,
 	neverAutoReplied,
+	willAutoAnswerPermission,
 	type ApprovalMode,
 } from "../../contracts";
 
@@ -208,27 +210,27 @@ export function activateAutoApprove(sdk: PluginSdk): void {
 	async function consider(chatId: string, permissionId: string): Promise<void> {
 		const handle = chats;
 		if (!handle) return;
-		const auto = autoApproveCtx!.state.mode === "auto";
-		if (!auto && (sdk.context.get(SIGNED_IN_KEY) || signInTools().size === 0)) return;
+		const mode = autoApproveCtx!.state.mode;
+		const policy = autoAnswerPolicy({
+			mode,
+			signedIn: sdk.context.get(SIGNED_IN_KEY) === true,
+			hasSignInTools: signInTools().size > 0,
+		});
+		if (policy === "off") return;
 		const snapshot = generation;
 		try {
 			const request = await requestOf(handle, chatId, permissionId);
 			// The mode changed while reading: what was decided for it no longer holds.
 			if (generation !== snapshot) return;
 			if (!request || neverAutoReplied(request.metadata)) return;
-			if (auto) {
-				// Skill-shell is answered unheld: the server refuses machine replies, so its card must show.
-				if (request.metadata["skillShell"] !== true) hold(permissionId);
-			} else if (
-				request.metadata["skillShell"] === true ||
-				sdk.context.get(SIGNED_IN_KEY) ||
-				!request.toolKey ||
-				!signInTools().has(request.toolKey)
-			) {
-				return;
-			} else {
-				hold(permissionId);
-			}
+			const shouldHold = willAutoAnswerPermission(request.metadata, {
+				mode,
+				signedIn: sdk.context.get(SIGNED_IN_KEY) === true,
+				matchesSignInTool: Boolean(request.toolKey && signInTools().has(request.toolKey)),
+			});
+			// Skill-shell in Auto mode is answered unheld: the server refuses machine replies, so its card must show.
+			if (shouldHold) hold(permissionId);
+			else if (mode !== "auto") return;
 			await handle.methods.replyPermission({ chatId, permissionId, reply: "once" });
 		} catch (error) {
 			sdk.logger.warn(`Could not answer permission request ${permissionId} for the person`, error);

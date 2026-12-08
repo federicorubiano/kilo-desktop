@@ -20,7 +20,7 @@ export function telemetrySink() {
 			contributes: { extensions: { "kernel/telemetry-sink": [{ id: "sink" }] } },
 		}),
 		main: definePlugin({
-			activate(sdk) {
+			register(sdk) {
 				sdk.extensions.implement(KernelTelemetrySink, "sink", {
 					deliver: ({ key, name, data }) => void delivered.push({ key, name, data }),
 				});

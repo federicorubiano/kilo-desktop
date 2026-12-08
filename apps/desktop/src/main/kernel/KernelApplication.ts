@@ -299,7 +299,7 @@ export class KernelApplication {
 		this.#mark("app ready");
 		// The window opens as soon as plugins are active; the login shell's
 		// environment arrives meanwhile. Everything that spawns tools waits for
-		// it: services (the kernel holds them), and plugin code that resolves or
+		// it: daemons (the kernel holds them), and plugin code that resolves or
 		// spawns a tool on request (`environmentReady(sdk)`).
 		await kernel.start({ environmentReady: loginEnvironment });
 		this.#mark("plugins activated");

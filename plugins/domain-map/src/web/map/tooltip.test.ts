@@ -64,13 +64,13 @@ describe("describePicked", () => {
 		});
 	});
 
-	it("says when a domain object isn't provided and has no subscribers", () => {
+	it("says when a domain object is inactive and has no subscribers", () => {
 		const status = map.domains.find((d) => d.id === "kilo.git/status")!;
 
 		expect(describePicked(map, { kind: "domain", domain: status })?.rows).toMatchObject({
 			Events: "none",
 			Subscribers: "none",
-			Status: "not provided",
+			Status: "inactive",
 		});
 	});
 
@@ -114,7 +114,7 @@ describe("describePicked", () => {
 			Plugin: "kilo.git",
 			"Runs in": "main process",
 			"Domain objects": 2,
-			Subscriptions: 1,
+			Subscriptions: 2,
 		});
 		expect(describePicked(map, { kind: "plugin", plugin: kernel })?.rows).toMatchObject({
 			"Mirrors held": 1,
@@ -122,13 +122,22 @@ describe("describePicked", () => {
 	});
 
 	it("names a subscription actor, its signals, and whether it goes through the mirror", () => {
-		const direct = map.uses.find((u) => u.user === "kilo.git")!;
+		const directEvent = map.uses.find((u) => u.user === "kilo.git" && u.signal === "event")!;
+		const directState = map.uses.find((u) => u.user === "kilo.git" && u.signal === "state")!;
 		const viaMirror = map.uses.find((u) => u.user === "kilo.workbench")!;
 
-		expect(describePicked(map, { kind: "use", use: direct })).toEqual({
+		expect(describePicked(map, { kind: "use", use: directEvent })).toEqual({
 			title: "kilo.git/pull-requests listens to kilo.sessions/session",
 			rows: {
-				"Listens to": "state, opened",
+				"Listens to": "opened",
+				"Shipped by": "kilo.git",
+				In: "main process",
+			},
+		});
+		expect(describePicked(map, { kind: "use", use: directState })).toEqual({
+			title: "kilo.git/pull-requests listens to kilo.sessions/session",
+			rows: {
+				"Listens to": "state",
 				"Shipped by": "kilo.git",
 				In: "main process",
 			},

@@ -165,45 +165,43 @@ export const KernelPlugins = defineDomainObject({
 	lookup: (state, id) => state.plugins[id],
 });
 
-export const SERVICE_STATUSES = [
+export const DAEMON_STATUSES = [
 	"idle",
 	"starting",
 	"ready",
-	"completed",
 	"restarting",
 	"stopping",
 	"stopped",
 	"failed",
 ] as const;
-export type ServiceStatus = (typeof SERVICE_STATUSES)[number];
+export type DaemonStatus = (typeof DAEMON_STATUSES)[number];
 
-export const serviceRecordSchema = z.object({
+export const daemonRecordSchema = z.object({
 	pluginId: z.string(),
 	title: z.string(),
-	kind: z.enum(["daemon", "task"]),
-	status: z.enum(SERVICE_STATUSES),
+	status: z.enum(DAEMON_STATUSES),
 	progress: z.string().optional(),
 	error: z.string().optional(),
 	/** Local diagnostic text from the last failure (`KernelError.detail`), such as a process's output. */
 	detail: z.string().optional(),
 	restarts: z.number().int().min(0),
 });
-export type ServiceRecord = z.output<typeof serviceRecordSchema>;
+export type DaemonRecord = z.output<typeof daemonRecordSchema>;
 
-/** Supervised services, keyed by contribution key (`<plugin>/<service>`). */
-export const KernelServices = defineDomainObject({
-	id: "kernel/services",
+/** Supervised daemons, keyed by contribution key (`<plugin>/<daemon>`). */
+export const KernelDaemons = defineDomainObject({
+	id: "kernel/daemons",
 	home: "main",
-	description: "Supervised services: status, progress, start and restart.",
-	state: z.object({ services: z.record(z.string(), serviceRecordSchema) }),
+	description: "Supervised daemons: status, progress, start and restart.",
+	state: z.object({ daemons: z.record(z.string(), daemonRecordSchema) }),
 	methods: {
 		ensureStarted: method(z.object({ key: z.string() }), nothing),
 		restart: method(z.object({ key: z.string() }), nothing),
 	},
 	events: {
-		"status-changed": z.object({ key: z.string(), status: z.enum(SERVICE_STATUSES) }),
+		"status-changed": z.object({ key: z.string(), status: z.enum(DAEMON_STATUSES) }),
 	},
-	lookup: (state, id) => state.services[id],
+	lookup: (state, id) => state.daemons[id],
 });
 
 const domainObjectRecord = z.object({
@@ -683,7 +681,7 @@ export const KernelDataCollection = defineDomainObject({
 export const KERNEL_DOMAIN_OBJECTS = [
 	KernelApp,
 	KernelPlugins,
-	KernelServices,
+	KernelDaemons,
 	KernelDomainObjects,
 	KernelExtensions,
 	KernelWindows,

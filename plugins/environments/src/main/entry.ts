@@ -5,9 +5,9 @@
  * llama.cpp for the Local Model Server).
  *
  * Ownership and lifecycle:
- * - The bridge process belongs to the `bridge` kernel service (`first-use`):
- *   every `conda` method asks `kernel/services` to start it, which spawns and
- *   health-checks it once; stopping the service (quit, or a restart from
+ * - The bridge process belongs to the `bridge` kernel daemon (`first-use`):
+ *   every `conda` method asks `kernel/daemons` to start it, which spawns and
+ *   health-checks it once; stopping the daemon (quit, or a restart from
  *   Diagnostics) releases the process, and the next call starts a new one.
  *   The backend also respawns a bridge that exits on its own, so a failed
  *   start never blocks a later call.
@@ -39,11 +39,11 @@
  */
 import {
 	definePlugin,
+	KernelDaemon,
+	KernelDaemons,
 	KernelDialogs,
 	KernelError,
 	KernelFlags,
-	KernelService,
-	KernelServices,
 	KernelTelemetry,
 	mainHost,
 	type PluginEntry,
@@ -54,7 +54,7 @@ import { LlamaRuntime } from "@kilo-desktop/plugin-local-inference/contracts";
 import { Navigation } from "@kilo-desktop/plugin-shell/contracts";
 
 import {
-	BRIDGE_SERVICE_KEY,
+	BRIDGE_DAEMON_KEY,
 	Conda,
 	CONDA_CHAT_CONFIG,
 	CONDA_LLAMA_RUNTIME,
@@ -79,7 +79,7 @@ import {
 	SharedCondaBridge,
 	type CondaBridge,
 } from "./providers/conda/SharedCondaBridge";
-import { condaTools } from "./tools";
+import { condaTools, POLICY_CARD_INSTRUCTION } from "./tools";
 
 export interface EnvironmentsMainOptions {
 	/** Finds the bundled bridge; defaults to the plugin's `resources/bridge` (or `BRIDGE_PAYLOAD`). */
@@ -136,7 +136,7 @@ function bridgeBackend(bridge: CondaBridge): CondaBackend {
 
 export function createEnvironmentsMainEntry(options: EnvironmentsMainOptions = {}): PluginEntry {
 	return definePlugin({
-		activate(sdk) {
+		register(sdk) {
 			const host = mainHost(sdk);
 			let launch: BridgeLaunchInfo | null | undefined;
 			const resolveLaunch = () => {
@@ -199,11 +199,11 @@ export function createEnvironmentsMainEntry(options: EnvironmentsMainOptions = {
 				};
 
 				const startBridge = async () => {
-					const services = ctx.domainObjects.get(KernelServices);
-					if (!services) return;
-					// A failed start is reported by the service; the call still gets its
+					const daemons = ctx.domainObjects.get(KernelDaemons);
+					if (!daemons) return;
+					// A failed start is reported by the daemon; the call still gets its
 					// own chance, since the backend spawns a bridge on demand.
-					await services.methods.ensureStarted({ key: BRIDGE_SERVICE_KEY }).catch(() => undefined);
+					await daemons.methods.ensureStarted({ key: BRIDGE_DAEMON_KEY }).catch(() => undefined);
 				};
 
 				const assertReady = () => {
@@ -268,7 +268,7 @@ export function createEnvironmentsMainEntry(options: EnvironmentsMainOptions = {
 				};
 			});
 
-			sdk.extensions.implement(KernelService, "bridge", {
+			sdk.extensions.implement(KernelDaemon, "bridge", {
 				start: () => bridge.acquire().warmUp(),
 				stop: () => bridge.release(),
 			});
@@ -298,6 +298,7 @@ export function createEnvironmentsMainEntry(options: EnvironmentsMainOptions = {
 			sdk.extensions.implement(ChatConfigPoint, CONDA_CHAT_CONFIG, {
 				configure: () => ({
 					permissions: cliRules,
+					instructions: [POLICY_CARD_INSTRUCTION],
 					...(conda.state.status === "ready" ? {} : { disableTools: toolNames }),
 				}),
 			});

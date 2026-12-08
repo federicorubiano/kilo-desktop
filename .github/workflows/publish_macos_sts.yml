@@ -29,6 +29,8 @@ jobs:
       mac: ${{ steps.packages.outputs.pin }}
     env:
       RELEASE_TRACK: ${{ inputs.release_track }}
+      OSX_NOTARIZATION_KEY_ID: ${{ vars.OSX_NOTARIZATION_KEY_ID }}
+      OSX_NOTARIZATION_KEY_ISSUER: ${{ vars.OSX_NOTARIZATION_KEY_ISSUER }}
       RELEASE_VERSION: ${{ inputs.release_version }}
       PREVIEW_BUILD_TIME: ${{ inputs.preview_build_time }}
       UPDATE_PUBLISH_URL: ${{ vars.UPDATE_PUBLISH_URL }}

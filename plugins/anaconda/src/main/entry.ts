@@ -85,7 +85,7 @@ const SIGNED_IN_KEY = ANACONDA_SIGNED_IN_KEY.slice(ANACONDA_SIGNED_IN_KEY.indexO
 
 export function createAnacondaMainEntry(options: AnacondaMainOptions = {}): PluginEntry {
 	return definePlugin({
-		activate(sdk) {
+		register(sdk) {
 			const host = mainHost(sdk);
 			const version = sdk.domainObjects.get(KernelApp)?.getState().version ?? "0.0.0";
 			const userAgent = `kilo-desktop/${version}`;

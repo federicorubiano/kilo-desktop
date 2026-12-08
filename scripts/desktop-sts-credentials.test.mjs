@@ -20,9 +20,12 @@ const appleValues = {
 	OSX_BUILD_CERTIFICATE_BASE64: "Y2VydGlmaWNhdGU=",
 	OSX_P12_PASSWORD: "synthetic-password",
 	OSX_NOTARIZATION_KEY: appleKey,
-	OSX_NOTARIZATION_KEY_ID: "fixture-key-id",
-	OSX_NOTARIZATION_KEY_ISSUER: "fixture-issuer",
 };
+const transitionalValues = {
+	OSX_NOTARIZATION_KEY_ID: "fixture-sts-key-id",
+	OSX_NOTARIZATION_KEY_ISSUER: "fixture-sts-issuer",
+};
+const notarizationVariables = { id: "repository-var-key-id", issuer: "repository-var-issuer" };
 
 function bundle(values = releaseValues) {
 	return {
@@ -43,6 +46,7 @@ function runExchange(
 		oidc = { value: oidcToken },
 		operation = "release",
 		mac = false,
+		notarization = notarizationVariables,
 		consumerStatus = 0,
 	} = {},
 ) {
@@ -66,8 +70,8 @@ function runExchange(
 		assert.deepEqual(process.argv.slice(2), ${JSON.stringify(operation === "mac-build" ? ["run", "make"] : ["--filter", "@kilo-desktop/desktop", "run", "publish", "--", "--dry-run"])});
 		if (${mac}) {
 			assert.equal(process.env.APPLE_SIGNING_IDENTITY, 'Developer ID Application: Fixture');
-			assert.equal(process.env.APPLE_API_KEY_ID, 'fixture-key-id');
-			assert.equal(process.env.APPLE_API_ISSUER, 'fixture-issuer');
+			assert.equal(process.env.APPLE_API_KEY_ID, ${JSON.stringify(notarization ? notarization.id : undefined)});
+			assert.equal(process.env.APPLE_API_ISSUER, ${JSON.stringify(notarization ? notarization.issuer : undefined)});
 			assert.equal(fs.readFileSync(process.env.APPLE_API_KEY, 'utf8'), ${JSON.stringify(appleKey)});
 		} else {
 			assert.equal(process.env.APPLE_API_KEY, undefined);
@@ -108,23 +112,28 @@ function runExchange(
 			return Response.json(${JSON.stringify(response)}, { status: ${status} });
 		};
 	`;
+	const env = {
+		PATH: `${directory}:${process.env.PATH}`,
+		ACTIONS_ID_TOKEN_REQUEST_TOKEN: requestToken,
+		ACTIONS_ID_TOKEN_REQUEST_URL: "https://oidc.example.invalid/request?api-version=2",
+		GITHUB_OUTPUT: outputPath,
+		GITHUB_ENV: envPath,
+		GITHUB_RUN_ID: "1",
+		RUNNER_TEMP: directory,
+		INPUT_WORKLOAD: workload,
+		INPUT_OPERATION: operation,
+	};
+	if (notarization) {
+		env.OSX_NOTARIZATION_KEY_ID = notarization.id;
+		env.OSX_NOTARIZATION_KEY_ISSUER = notarization.issuer;
+	}
 	const result = spawnSync(
 		process.execPath,
 		["--import", `data:text/javascript,${encodeURIComponent(fakeFetch)}`, script],
 		{
 			encoding: "utf8",
 			timeout: 5000,
-			env: {
-				PATH: `${directory}:${process.env.PATH}`,
-				ACTIONS_ID_TOKEN_REQUEST_TOKEN: requestToken,
-				ACTIONS_ID_TOKEN_REQUEST_URL: "https://oidc.example.invalid/request?api-version=2",
-				GITHUB_OUTPUT: outputPath,
-				GITHUB_ENV: envPath,
-				GITHUB_RUN_ID: "1",
-				RUNNER_TEMP: directory,
-				INPUT_WORKLOAD: workload,
-				INPUT_OPERATION: operation,
-			},
+			env,
 		},
 	);
 	if (result.error) throw result.error;
@@ -144,16 +153,35 @@ test("gives a non-macOS release command only the upload token", (t) => {
 });
 
 for (const operation of ["mac-build", "mac-release"]) {
-	test(`${operation} prepares Apple signing for the same packaging invocation`, (t) => {
-		const response = bundle(
-			operation === "mac-build" ? appleValues : { ...appleValues, ...releaseValues },
-		);
-		const result = runExchange(t, { mac: true, operation, response });
-		assert.equal(result.status, 0, result.stderr);
-		assert.match(result.stdout, /^::add-mask::line%250Awith%25characters$/m);
-		assert.match(result.stdout, /^synthetic packaging command ran$/m);
-	});
+	const forOperation = (values) =>
+		bundle(operation === "mac-build" ? values : { ...values, ...releaseValues });
+	for (const [label, values] of [
+		["transitional STS identifiers", { ...appleValues, ...transitionalValues }],
+		["STS identifiers already removed", appleValues],
+	]) {
+		test(`${operation} prepares Apple signing with ${label}`, (t) => {
+			const result = runExchange(t, { mac: true, operation, response: forOperation(values) });
+			assert.equal(result.status, 0, result.stderr);
+			assert.doesNotMatch(result.stdout, /fixture-sts-|repository-var-/);
+			assert.match(result.stdout, /^::add-mask::line%250Awith%25characters$/m);
+			assert.match(result.stdout, /^synthetic packaging command ran$/m);
+		});
+	}
 }
+
+test("tolerates blank transitional STS identifiers", (t) => {
+	const result = runExchange(t, {
+		mac: true,
+		operation: "mac-build",
+		response: bundle({
+			...appleValues,
+			OSX_NOTARIZATION_KEY_ID: " ",
+			OSX_NOTARIZATION_KEY_ISSUER: "",
+		}),
+	});
+	assert.equal(result.status, 0, result.stderr);
+	assert.match(result.stdout, /^synthetic packaging command ran$/m);
+});
 
 test("propagates a failed packaging command without retaining credentials", (t) => {
 	const result = runExchange(t, { consumerStatus: 17 });
@@ -177,9 +205,29 @@ const failures = [
 		/keys outside/,
 	],
 	[
+		"transitional identifiers in non-macOS bundle",
+		{ response: bundle({ ...releaseValues, ...transitionalValues }) },
+		/keys outside/,
+	],
+	[
 		"key explicitly reported missing",
 		{ response: { ...bundle(), missing: ["DESKTOP_SENTRY_AUTH_TOKEN"] } },
 		/lacks usable values/,
+	],
+	[
+		"missing notarization key ID variable",
+		{
+			mac: true,
+			operation: "mac-build",
+			response: bundle(appleValues),
+			notarization: { id: " ", issuer: notarizationVariables.issuer },
+		},
+		/Set the OSX_NOTARIZATION_KEY_ID repository variables for macOS packaging\./,
+	],
+	[
+		"missing notarization variables",
+		{ mac: true, operation: "mac-release", response: bundle(appleValues), notarization: false },
+		/Set the OSX_NOTARIZATION_KEY_ID and OSX_NOTARIZATION_KEY_ISSUER repository variables for macOS packaging\./,
 	],
 	["wrong platform", { operation: "mac-build" }, /does not match this runner/],
 	["STS denial", { status: 403 }, /STS returned HTTP 403/],

@@ -157,30 +157,10 @@
 					"name": "Terms Acceptance Linked"
 				}
 			],
-			"kernel/service": [
-				{
-					"id": "config-sync",
-					"title": "Kilo configuration",
-					"kind": "task",
-					"startOn": "activation",
-					"restart": {
-						"policy": "never"
-					}
-				},
-				{
-					"id": "tool-gateway",
-					"title": "Agent tools",
-					"kind": "daemon",
-					"startOn": "activation",
-					"restart": {
-						"policy": "on-failure",
-						"maxRetries": 3
-					}
-				},
+			"kernel/daemon": [
 				{
 					"id": "server",
 					"title": "Kilo server",
-					"kind": "daemon",
 					"startOn": "activation",
 					"restart": {
 						"policy": "on-failure",
@@ -189,24 +169,6 @@
 					"stopTimeoutMs": 7000,
 					"when": {
 						"all": ["kilo.core/termsAccepted"]
-					}
-				},
-				{
-					"id": "launchdarkly",
-					"title": "Feature flags",
-					"kind": "daemon",
-					"startOn": "activation",
-					"restart": {
-						"policy": "never"
-					}
-				},
-				{
-					"id": "posthog",
-					"title": "Usage analytics",
-					"kind": "daemon",
-					"startOn": "window-shown",
-					"restart": {
-						"policy": "never"
 					}
 				}
 			]

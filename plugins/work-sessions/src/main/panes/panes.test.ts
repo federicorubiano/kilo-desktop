@@ -338,7 +338,7 @@ describe("pane telemetry", () => {
 		const sink = testPlugin("test.sink", {
 			manifest: { contributes: { extensions: { "kernel/telemetry-sink": [{ id: "sink" }] } } },
 			entry: {
-				activate: (sdk) => {
+				register: (sdk) => {
 					sdk.extensions.implement(KernelTelemetrySink, "sink", {
 						deliver: (envelope) => void delivered.push(envelope),
 					});

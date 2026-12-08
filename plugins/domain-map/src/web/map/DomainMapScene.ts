@@ -30,8 +30,6 @@ export const MAP_COLORS = {
 	unprovided: "#4a5068",
 	mainPlatform: "#2b3a67",
 	windowPlatform: "#24564a",
-	/** A subscription line to a domain object or contribution. */
-	use: "#5eead4",
 	/** A contribution node on a plugin platform. */
 	contribution: "#a78bfa",
 	/** A plugin-level listener (code subscribed directly on the plugin's sdk) — red to flag the smell. */
@@ -99,12 +97,14 @@ export class DomainMapScene {
 			readonly line: Lines;
 			readonly involves: readonly string[];
 			readonly kind: "mirror" | "use" | "feed";
+			readonly signal?: "event" | "state";
 			readonly baseColor: string;
 		}
 	>();
-	#onlyActive = false;
-	#showUses = false;
+	#showEventUses = false;
+	#showStateUses = false;
 	#showCopies = false;
+	#showFeeds = false;
 	#nodes = new Map<string, MapNode>();
 	#wasFlashing = new Set<string>();
 	#selected: string | null = null;
@@ -158,7 +158,7 @@ export class DomainMapScene {
 		if (shape === this.#shape) return;
 		this.#shape = shape;
 		this.#rebuild(map);
-		if (!this.#framed && map.domains.length > 0) {
+		if (!this.#framed && (map.domains.length > 0 || map.plugins.length > 0)) {
 			this.#framed = true;
 			this.#view.frame(undefined, { direction: CAMERA_DIRECTION, padding: FRAME_PADDING });
 		}
@@ -186,18 +186,21 @@ export class DomainMapScene {
 		this.#paintLines();
 	}
 
-	/** Show uses only while something travels them (the selected object's always show). */
-	setOnlyActive(on: boolean): void {
-		this.#onlyActive = on;
+	/**
+	 * Event subscription lines at rest; hidden, each still lights up while
+	 * something travels it (and the selected object's always show).
+	 */
+	setShowEventUses(on: boolean): void {
+		this.#showEventUses = on;
 		this.#paintLines();
 	}
 
 	/**
-	 * The subscription lines at rest; hidden, each still lights up while
+	 * State subscription lines at rest; hidden, each still lights up while
 	 * something travels it (and the selected object's always show).
 	 */
-	setShowUses(on: boolean): void {
-		this.#showUses = on;
+	setShowStateUses(on: boolean): void {
+		this.#showStateUses = on;
 		this.#paintLines();
 	}
 
@@ -210,20 +213,28 @@ export class DomainMapScene {
 		this.#paintLines();
 	}
 
+	/** Lines from plugins to the extension points they contribute to (when extension points are shown). */
+	setShowFeeds(on: boolean): void {
+		this.#showFeeds = on;
+		this.#paintLines();
+	}
+
 	#paintLines(): void {
 		const selected = this.#selected && this.#nodes.has(this.#selected) ? this.#selected : null;
 		const lit = this.#traffic.litLinks();
-		for (const [key, { line, involves, kind, baseColor }] of this.#lines) {
+		for (const [key, { line, involves, kind, signal, baseColor }] of this.#lines) {
 			const involved =
 				!selected || involves.some((id) => id === selected || id === `mirror:${selected}`);
 			const litLink = lit.get(key);
 			const opacity = linkOpacity({
 				kind,
+				signal,
 				involved,
 				selected: selected !== null,
-				showUses: this.#showUses,
+				showEventUses: this.#showEventUses,
+				showStateUses: this.#showStateUses,
 				showCopies: this.#showCopies,
-				onlyActive: this.#onlyActive,
+				showFeeds: this.#showFeeds,
 				litStrength: litLink?.strength ?? 0,
 			});
 			line.visible = opacity > 0;
@@ -294,50 +305,56 @@ export class DomainMapScene {
 			);
 		}
 
-		const platforms = new InstancedMesh({
-			geometry: cylinder({ radius: 1, height: 0.12, segments: 48 }),
-			material: { roughness: 0.6, metalness: 0.1 },
-			data: map.plugins.map((plugin): Pickable => ({ kind: "plugin", plugin })),
-			labels: {
-				text: (row: Pickable) => (row.kind === "plugin" ? row.plugin.name : null),
-				place: "below",
-				className: this.#options.labelClassName,
-				priority: 5,
-			},
-		});
-		for (const [index, plugin] of map.plugins.entries()) {
-			const placed = layout.plugins.get(plugin.key)!;
-			platforms.setInstance(index, {
-				position: [...placed.position],
-				scale: [placed.radius, 1, placed.radius],
-				color: plugin.process === "main" ? MAP_COLORS.mainPlatform : MAP_COLORS.windowPlatform,
+		if (map.plugins.length > 0) {
+			const platforms = new InstancedMesh({
+				geometry: cylinder({ radius: 1, height: 0.12, segments: 48 }),
+				material: { roughness: 0.6, metalness: 0.1 },
+				data: map.plugins.map((plugin): Pickable => ({ kind: "plugin", plugin })),
+				labels: {
+					text: (row: Pickable) => (row.kind === "plugin" ? row.plugin.name : null),
+					place: "below",
+					className: this.#options.labelClassName,
+					priority: 5,
+				},
 			});
+			for (const [index, plugin] of map.plugins.entries()) {
+				const placed = layout.plugins.get(plugin.key)!;
+				platforms.setInstance(index, {
+					position: [...placed.position],
+					scale: [placed.radius, 1, placed.radius],
+					color: plugin.process === "main" ? MAP_COLORS.mainPlatform : MAP_COLORS.windowPlatform,
+				});
+			}
+			platforms.visible = this.#showPlugins;
+			this.#platforms = platforms;
+			content.add(platforms);
+		} else {
+			this.#platforms = null;
 		}
-		platforms.visible = this.#showPlugins;
-		this.#platforms = platforms;
-		content.add(platforms);
 
 		this.#nodes = new Map();
 		this.#wasFlashing = new Set();
-		const domains = new InstancedMesh({
-			geometry: sphere({ radius: 0.2, segments: 24, rings: 16 }),
-			material: { roughness: 0.35, metalness: 0.2 },
-			data: map.domains.map((domain): Pickable => ({ kind: "domain", domain })),
-			labels: {
-				text: (row: Pickable) => (row.kind === "domain" ? shortName(row.domain.id) : null),
-				place: "above",
-				className: this.#options.labelClassName,
-				minScale: 28,
-				priority: 1,
-			},
-		});
-		for (const [index, domain] of map.domains.entries()) {
-			const position = layout.domains.get(domain.id)!;
-			const color = domainColor(domain);
-			domains.setInstance(index, { position: [...position], color });
-			this.#nodes.set(domain.id, { mesh: domains, index, position, color });
+		if (map.domains.length > 0) {
+			const domains = new InstancedMesh({
+				geometry: sphere({ radius: 0.2, segments: 24, rings: 16 }),
+				material: { roughness: 0.35, metalness: 0.2 },
+				data: map.domains.map((domain): Pickable => ({ kind: "domain", domain })),
+				labels: {
+					text: (row: Pickable) => (row.kind === "domain" ? shortName(row.domain.id) : null),
+					place: "above",
+					className: this.#options.labelClassName,
+					minScale: 28,
+					priority: 1,
+				},
+			});
+			for (const [index, domain] of map.domains.entries()) {
+				const position = layout.domains.get(domain.id)!;
+				const color = domainColor(domain);
+				domains.setInstance(index, { position: [...position], color });
+				this.#nodes.set(domain.id, { mesh: domains, index, position, color });
+			}
+			content.add(domains);
 		}
-		content.add(domains);
 
 		if (map.mirrors.length > 0) {
 			const mirrors = new InstancedMesh({
@@ -427,7 +444,13 @@ export class DomainMapScene {
 			});
 			const involves =
 				use.targetKind === "domain-object" ? [use.domainId, use.targetId] : [use.domainId];
-			this.#lines.set(use.key, { line, involves, kind: "use", baseColor });
+			this.#lines.set(use.key, {
+				line,
+				involves,
+				kind: "use",
+				signal: use.signal,
+				baseColor,
+			});
 			content.add(line);
 		}
 
@@ -466,7 +489,6 @@ export class DomainMapScene {
 				arrows: "end",
 				data: { kind: "feed", feed } satisfies Pickable,
 			});
-			// Structure, like the copy lines: shown even when only active lines are.
 			this.#lines.set(feed.key, { line, involves: [], kind: "feed", baseColor: MAP_COLORS.point });
 			content.add(line);
 		}
@@ -530,7 +552,7 @@ function shapeOf(map: DomainMap): string {
 		map.domains.map((d) => [d.id, d.provided]),
 		map.plugins.map((p) => p.key),
 		map.contributions.map((c) => c.key),
-		map.uses.map((u) => [u.key, u.state, u.events]),
+		map.uses.map((u) => [u.key, u.signal, u.events]),
 		map.mirrors.map((m) => m.key),
 		map.points.map((p) => p.key),
 		map.feeds.map((f) => f.key),
@@ -542,29 +564,37 @@ const shortName = (id: string) => id.slice(id.indexOf("/") + 1);
 const domainColor = (domain: MapDomain) =>
 	domain.provided ? MAP_COLORS.domain : MAP_COLORS.unprovided;
 
-const subscriptionColor = (use: MapUse) =>
-	use.targetKind === "plugin" ? MAP_COLORS.pluginUse : MAP_COLORS.use;
+export function subscriptionColor(use: Pick<MapUse, "targetKind" | "signal">): string {
+	if (use.targetKind === "plugin") return MAP_COLORS.pluginUse;
+	return use.signal === "state" ? MAP_COLORS.state : MAP_COLORS.event;
+}
 
 export function linkOpacity({
 	kind,
+	signal,
 	involved,
 	selected,
-	showUses,
+	showEventUses,
+	showStateUses,
 	showCopies,
-	onlyActive,
+	showFeeds,
 	litStrength,
 }: {
 	readonly kind: "mirror" | "use" | "feed";
+	readonly signal?: "event" | "state" | undefined;
 	readonly involved: boolean;
 	readonly selected: boolean;
-	readonly showUses: boolean;
+	readonly showEventUses: boolean;
+	readonly showStateUses: boolean;
 	readonly showCopies: boolean;
-	readonly onlyActive: boolean;
+	readonly showFeeds: boolean;
 	readonly litStrength: number;
 }): number {
 	const litOpacity = litStrength * 0.9;
 	if (kind === "mirror" && !showCopies) return litOpacity;
-	if (kind === "use" && (onlyActive || !showUses) && !(selected && involved)) return litOpacity;
+	if (kind === "feed" && !showFeeds) return 0;
+	const useShown = signal === "state" ? showStateUses : showEventUses;
+	if (kind === "use" && !useShown && !(selected && involved)) return litOpacity;
 	const resting = involved ? (selected ? 0.9 : LINK_OPACITY) : DIMMED_LINK_OPACITY;
 	return Math.max(resting, litOpacity);
 }

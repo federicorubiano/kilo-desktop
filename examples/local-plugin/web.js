@@ -36,7 +36,7 @@ function HelloPage() {
 }
 
 export default definePlugin({
-	activate(sdk) {
+	register(sdk) {
 		sdk.extensions.implement(SettingsSection, "local-hello", { component: HelloPage });
 		sdk.extensions.implement(KernelCommand, "increment", async () => {
 			await sdk.domainObjects.get(Counter)?.methods.increment(undefined);

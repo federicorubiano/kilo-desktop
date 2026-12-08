@@ -11,7 +11,7 @@ import type { WhenExpression } from "./when";
  */
 export type ExtensionKind = "additive" | "exclusive" | "decision";
 
-/** Where a contribution's implementation (component, handler, service…) is bound. */
+/** Where a contribution's implementation (component, handler, daemon…) is bound. */
 export type ImplementationProcess = "main" | "renderer" | "any";
 
 declare const implementationType: unique symbol;

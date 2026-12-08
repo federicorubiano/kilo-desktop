@@ -193,26 +193,35 @@ export function fakeCore(options: FakeCoreOptions = {}) {
 	function followServer(): void {
 		const provider = chats!;
 		for (const chat of Object.values(provider.state.chats)) {
+			const { activity } = chat;
 			const status: ChatSummary["activity"]["status"] = server.isBusy(chat.id) ? "busy" : "idle";
+			// kilo.core drops the last turn's error when the chat's next turn starts,
+			// and otherwise keeps the one it recorded (or one a test seeded).
+			const turnStarted = status !== activity.status && status === "busy";
+			if (turnStarted) server.clearLastError(chat.id);
+			const lastError = turnStarted ? undefined : (server.lastError(chat.id) ?? activity.lastError);
 			const pendingPermissionIds = server.permissions
 				.filter((request) => request.sessionID === chat.id)
 				.map((request) => String(request.id));
 			const pendingQuestionIds = server.questions
 				.filter((request) => request.sessionID === chat.id)
 				.map((request) => String(request.id));
-			const { activity } = chat;
 			const same = (a: readonly string[], b: readonly string[]) =>
 				a.length === b.length && a.every((id, index) => id === b[index]);
+			const sameError =
+				activity.lastError?.name === lastError?.name &&
+				activity.lastError?.message === lastError?.message;
 			if (
 				activity.status === status &&
+				sameError &&
 				same(activity.pendingPermissionIds, pendingPermissionIds) &&
 				same(activity.pendingQuestionIds, pendingQuestionIds)
 			)
 				continue;
-			write({
-				...chat,
-				activity: { ...activity, status, pendingPermissionIds, pendingQuestionIds },
-			});
+			const nextActivity = { ...activity, status, pendingPermissionIds, pendingQuestionIds };
+			if (lastError) nextActivity.lastError = lastError;
+			else delete nextActivity.lastError;
+			write({ ...chat, activity: nextActivity });
 			if (activity.status !== status) {
 				if (status === "busy") provider.emit("turn-started", { chatId: chat.id });
 				else provider.emit("turn-ended", { chatId: chat.id });
@@ -439,6 +448,9 @@ export function fakeCore(options: FakeCoreOptions = {}) {
 					});
 				},
 				connectAiProvider: unavailable,
+				authorizeAiProviderOAuth: unavailable,
+				completeAiProviderOAuth: unavailable,
+				cancelAiProviderOAuth: () => undefined,
 				disconnectAiProvider: unavailable,
 				saveCustomAiProvider: unavailable,
 				customAiProvider: () => null,

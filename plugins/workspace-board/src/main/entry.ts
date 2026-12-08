@@ -73,7 +73,7 @@ export interface BoardMainOptions {
  */
 export function createBoardMainEntry(options: BoardMainOptions = {}) {
 	return definePlugin({
-		async activate(sdk) {
+		async register(sdk) {
 			const store = mainHost(sdk).storage.kv<PersistedBoard>({
 				namespace: "board",
 				defaults: { version: 1, state: DEFAULT_BOARD, importedFromOrigin: false },

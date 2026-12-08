@@ -62,8 +62,8 @@ export const NOTEBOOK_HOST_PORT = "host";
 
 export const NTERACT_ELECTRON_HOST_PROTOCOL_VERSION = 1;
 
-/** The `kernel/service` running the notebook runtime daemon. */
-export const RUNTIMED_SERVICE_KEY = "kilo.notebook/runtimed";
+/** The `kernel/daemon` running the notebook runtime daemon. */
+export const RUNTIMED_DAEMON_KEY = "kilo.notebook/runtimed";
 
 export const NOTEBOOK_PANE_TITLE = "Notebook";
 
@@ -211,7 +211,7 @@ export type NotebookConnectionArgs = z.infer<typeof notebookConnectionArgsSchema
 
 /**
  * The notebook runtime and the panes' notebooks. Methods that need the
- * runtime start it (`kernel/service` `runtimed`, first use). Main gives every
+ * runtime start it (`kernel/daemon` `runtimed`, first use). Main gives every
  * Notebook pane its notebook (a new one, or the file it was opened for) and
  * titles the pane after it; `dirty` lists connected notebooks with unsaved
  * changes, by notebook id.

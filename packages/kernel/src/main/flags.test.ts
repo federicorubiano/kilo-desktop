@@ -1,14 +1,18 @@
 import { describe, expect, it, vi } from "vitest";
+import { z } from "zod";
 
 import {
+	KernelDaemon,
 	KernelFlags,
 	KernelFlagSource,
 	KernelIdentityProvider,
+	KernelLinkedAccount,
 	type AccountInput,
 	type FlagSource,
 	type FlagValue,
 	type IdentityState,
 } from "../builtins";
+import { defineDomainObject } from "../domain-object";
 import type { PluginRegistration } from "../plugin";
 import { testPlugin } from "../test-fixtures";
 import { createTestHost, createTestKernelPair } from "../testing";
@@ -40,14 +44,14 @@ function fakeSource(initial: Record<string, FlagValue> | null = null) {
 function declaring(id: string, flags: Record<string, unknown>[], extra = {}): PluginRegistration {
 	return testPlugin(id, {
 		manifest: { contributes: { extensions: { "kernel/flag": flags } }, ...extra },
-		entry: { activate: () => {} },
+		entry: { register: () => {} },
 	});
 }
 
 function sourcePlugin(source: FlagSource): PluginRegistration {
 	return testPlugin("acme.flags", {
 		manifest: { contributes: { extensions: { "kernel/flag-source": [{ id: "remote" }] } } },
-		entry: { activate: (sdk) => void sdk.extensions.implement(KernelFlagSource, "remote", source) },
+		entry: { register: (sdk) => void sdk.extensions.implement(KernelFlagSource, "remote", source) },
 	});
 }
 
@@ -120,7 +124,7 @@ describe("kernel/flags", () => {
 		const identityPlugin = testPlugin("acme.account", {
 			manifest: { contributes: { extensions: { "kernel/identity-provider": [{ id: "me" }] } } },
 			entry: {
-				activate: (sdk) =>
+				register: (sdk) =>
 					void sdk.extensions.implement(KernelIdentityProvider, "me", {
 						current: () => account,
 						subscribe: (listener) => {
@@ -176,7 +180,7 @@ describe("kernel/flags", () => {
 					extensions: { "kernel/flag": [{ id: "developer", description: "Developer tools." }] },
 				},
 			},
-			entry: { activate },
+			entry: { register: activate },
 		});
 		const { kernel } = await boot([gated, sourcePlugin(remote.source)]);
 		expect(kernel.pluginState("acme.developer")).toBe("inactive");
@@ -199,5 +203,214 @@ describe("kernel/flags", () => {
 			value: true,
 		});
 		expect(renderer.contextKeys.get("kernel/flag:board")).toBe(true);
+	});
+
+	it("waits until every initial plugin activates before identifying, without blocking start", async () => {
+		const observed: string[] = [];
+		let releaseIdentify!: () => void;
+		const remote = fakeSource();
+		const source: FlagSource = {
+			...remote.source,
+			identify: (identity) => {
+				observed.push(
+					`identify:${identity.primary?.id ?? "none"}:${identity.linked.map((a) => a.id).join(",")}`,
+				);
+				return new Promise<void>((resolve) => {
+					releaseIdentify = resolve;
+				});
+			},
+		};
+		const linkedPlugin = testPlugin("acme.linked", {
+			manifest: {
+				contributes: { extensions: { "kernel/linked-account": [{ id: "extra" }] } },
+			},
+			entry: {
+				register: (sdk) => {
+					observed.push("linked:activate");
+					sdk.extensions.implement(KernelLinkedAccount, "extra", {
+						current: () => ({ id: "linked-1" }),
+						subscribe: () => () => {},
+					});
+				},
+			},
+		});
+
+		const kernel = createMainKernel({
+			registrations: [sourcePlugin(source), linkedPlugin],
+			host: createTestHost(),
+		});
+		await kernel.start();
+
+		expect(observed).toEqual(["linked:activate", "identify:none:linked-1"]);
+		releaseIdentify();
+	});
+
+	it("waits for environmentReady before identifying so shell proxy env vars are loaded first", async () => {
+		let releaseEnv!: () => void;
+		const environmentReady = new Promise<void>((resolve) => {
+			releaseEnv = resolve;
+		});
+		const remote = fakeSource();
+		const kernel = createMainKernel({
+			registrations: [sourcePlugin(remote.source)],
+			host: createTestHost(),
+		});
+		await kernel.start({ environmentReady });
+
+		expect(remote.identities).toHaveLength(0);
+
+		releaseEnv();
+		await vi.waitFor(() => expect(remote.identities).toHaveLength(1));
+	});
+});
+
+describe("flag source lifecycle and fallback", () => {
+	it("keeps the active flag source alive through service and dependent plugin stops until its owning plugin stops", async () => {
+		const order: string[] = [];
+		const remote = fakeSource({ board: true });
+		const dispose = vi.fn(async () => {
+			order.push("flags stopped");
+		});
+		const FlagAnchor = defineDomainObject({
+			id: "acme.flags/store",
+			home: "main",
+			state: z.object({}),
+		});
+		// Register worker before flags to prove dependency order (not registration order) governs stop().
+		const kernel = createMainKernel({
+			registrations: [
+				declaring("acme.board", [BOARD]),
+				testPlugin("acme.worker", {
+					manifest: {
+						requires: { "acme.flags/store": "optional" },
+						contributes: {
+							extensions: {
+								"kernel/daemon": [{ id: "sync", title: "Sync", startOn: "activation" }],
+							},
+						},
+					},
+					entry: {
+						register: (sdk) =>
+							void sdk.extensions.implement(KernelDaemon, "sync", {
+								start: () => {},
+								stop: () => {
+									order.push(
+										`daemon stopped (board=${sdk.domainObjects.get(KernelFlags)?.getState().flags["board"]?.value})`,
+									);
+								},
+							}),
+						stop: () => {
+							order.push(
+								`worker stopped (board=${kernel.sdkFor("acme.worker").domainObjects.get(KernelFlags)?.getState().flags["board"]?.value})`,
+							);
+						},
+					},
+				}),
+				testPlugin("acme.flags", {
+					manifest: {
+						domainObjects: [{ id: "store", home: "main" }],
+						contributes: { extensions: { "kernel/flag-source": [{ id: "remote" }] } },
+					},
+					definitions: { domainObjects: [FlagAnchor] },
+					entry: {
+						register: (sdk) => {
+							sdk.extensions.implement(KernelFlagSource, "remote", remote.source);
+						},
+						stop: dispose,
+					},
+				}),
+			],
+			host: createTestHost(),
+		});
+		await kernel.start();
+		await kernel.windowShown();
+
+		await kernel.stop();
+
+		expect(dispose).toHaveBeenCalledOnce();
+		expect(order).toEqual([
+			"daemon stopped (board=true)",
+			"worker stopped (board=true)",
+			"flags stopped",
+		]);
+	});
+
+	it("keeps a shadowed winner alive for fallback when a higher-priority source unbinds or its when turns off", async () => {
+		const first = fakeSource({ board: false });
+		const firstStop = vi.fn();
+		const second = fakeSource({ board: true });
+		const secondStop = vi.fn();
+
+		const kernel = createMainKernel({
+			registrations: [
+				declaring("acme.board", [BOARD], {
+					contextKeys: [{ id: "swap", scope: "global", description: "Swap flag source." }],
+				}),
+				testPlugin("acme.flags", {
+					manifest: { contributes: { extensions: { "kernel/flag-source": [{ id: "remote" }] } } },
+					entry: {
+						register: (sdk) =>
+							void sdk.extensions.implement(KernelFlagSource, "remote", first.source),
+						stop: firstStop,
+					},
+				}),
+				testPlugin("acme.override", {
+					manifest: {
+						when: { all: ["acme.board/swap"] },
+						contributes: {
+							extensions: { "kernel/flag-source": [{ id: "alt", priority: 100 }] },
+						},
+					},
+					entry: {
+						register: (sdk) => {
+							sdk.extensions.implement(KernelFlagSource, "alt", second.source);
+						},
+						stop: secondStop,
+					},
+				}),
+			],
+			host: createTestHost(),
+		});
+		await kernel.start();
+		expect(first.identities).toHaveLength(1);
+
+		kernel.sdkFor("acme.board").context.set("swap", true);
+		await kernel.flush();
+
+		expect(firstStop).not.toHaveBeenCalled();
+		expect(second.identities).toHaveLength(1);
+		expect(kernel.kernelSdk.domainObjects.get(KernelFlags)!.lookup("board")).toMatchObject({
+			value: true,
+		});
+
+		// Turning the shadowing plugin's `when` off stops it and falls back to the still-alive first source.
+		kernel.sdkFor("acme.board").context.set("swap", false);
+		await kernel.flush();
+		expect(secondStop).toHaveBeenCalledOnce();
+		expect(first.identities).toHaveLength(2);
+		expect(kernel.kernelSdk.domainObjects.get(KernelFlags)!.lookup("board")).toMatchObject({
+			value: false,
+		});
+
+		await kernel.stop();
+		expect(firstStop).toHaveBeenCalledOnce();
+		expect(secondStop).toHaveBeenCalledOnce();
+	});
+
+	it("does not call a bespoke dispose method on a flag source", async () => {
+		const remote = fakeSource({ board: true });
+		const legacyDispose = vi.fn();
+		const kernel = createMainKernel({
+			registrations: [
+				declaring("acme.board", [BOARD]),
+				sourcePlugin({ ...remote.source, dispose: legacyDispose } as FlagSource),
+			],
+			host: createTestHost(),
+		});
+		await kernel.start();
+
+		await kernel.stop();
+
+		expect(legacyDispose).not.toHaveBeenCalled();
 	});
 });

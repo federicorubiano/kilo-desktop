@@ -195,7 +195,7 @@ export async function bootLocalInferenceHost(options: LocalInferenceHostOptions 
 		) as never;
 
 	const localInferenceMain = definePlugin({
-		activate(sdk) {
+		register(sdk) {
 			const initial = options.initialState ?? {};
 			models = sdk.domainObjects.provide(LocalModels, () => ({
 				initialState: { models: initial.models ?? [] },
@@ -213,7 +213,7 @@ export async function bootLocalInferenceHost(options: LocalInferenceHostOptions 
 	});
 
 	const coreMain = definePlugin({
-		activate(sdk) {
+		register(sdk) {
 			if (!accountState) return;
 			const unused = () => undefined;
 			sdk.context.set("signedIn", accountState.signedIn === true);
@@ -231,7 +231,7 @@ export async function bootLocalInferenceHost(options: LocalInferenceHostOptions 
 	});
 
 	const shellMain = definePlugin({
-		activate(sdk) {
+		register(sdk) {
 			const navigation = sdk.domainObjects.provide(Navigation, () => ({
 				initialState: {
 					windows: {
@@ -248,6 +248,8 @@ export async function bootLocalInferenceHost(options: LocalInferenceHostOptions 
 					openSettings: ({ section }) => void settingsOpened.push(section),
 					goHome: () => undefined,
 					openDialog: () => undefined,
+					openTakeover: () => undefined,
+					closeTakeover: () => undefined,
 					reportLocation: () => undefined,
 				},
 			}));
@@ -257,7 +259,7 @@ export async function bootLocalInferenceHost(options: LocalInferenceHostOptions 
 	const telemetrySink = testPlugin("test.telemetry-sink", {
 		manifest: { contributes: { extensions: { "kernel/telemetry-sink": [{ id: "sink" }] } } },
 		entry: {
-			activate: (sdk) => {
+			register: (sdk) => {
 				sdk.extensions.implement(KernelTelemetrySink, "sink", {
 					deliver: ({ name, data }) => void tracked.push({ event: name, data }),
 				});
@@ -302,7 +304,7 @@ export async function bootLocalInferenceHost(options: LocalInferenceHostOptions 
 				manifest,
 				definitions: LOCAL_INFERENCE_DEFINITIONS,
 				// Always a window entry: main only takes window calls from plugins that run there.
-				entry: options.webEntry ?? definePlugin({ activate: () => {} }),
+				entry: options.webEntry ?? definePlugin({ register: () => {} }),
 			},
 		],
 		...(options.pathForFile ? { pathForFile: options.pathForFile } : {}),

@@ -39,7 +39,7 @@ import { readPluginArchive } from "./external-plugin-archive.js";
  * `<userData>/local-plugins/<folder>/` into the packaged app (not `plugins/`,
  * which holds every plugin's data).
  *
- * Trust model (decision 83 in docs/plugin-architecture.md): a local plugin
+ * Trust model (decision 88 in docs/plugin-architecture.md): a local plugin
  * runs with the app's privileges — its main entry in Electron main, its web
  * entry in every window's realm — exactly like a bundled plugin. Nothing
  * sandboxes it, so what keeps a stranger's code out is consent:
@@ -650,8 +650,8 @@ function definitionsOf(module: unknown): PluginDefinitions {
 
 function entryOf(module: unknown): PluginEntry {
 	const entry = (module as { default?: unknown } | null)?.default;
-	if (typeof (entry as PluginEntry | undefined)?.activate !== "function") {
-		throw new Error("Its main entry must default-export a plugin entry with `activate`.");
+	if (typeof (entry as PluginEntry | undefined)?.register !== "function") {
+		throw new Error("Its main entry must default-export a plugin entry with `register`.");
 	}
 	return entry as PluginEntry;
 }

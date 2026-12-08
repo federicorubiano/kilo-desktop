@@ -154,7 +154,7 @@ export function launchRecipeStandIn(
 			},
 		},
 		entry: definePlugin({
-			activate(sdk) {
+			register(sdk) {
 				sdk.extensions.implement(ModelLaunchRecipePoint, "recipes", {
 					recipeFor: (model) => recipeFor(model),
 					subscribe: (onChange) => {
@@ -196,7 +196,7 @@ export function runtimeStandIn(
 			},
 		},
 		entry: definePlugin({
-			activate(sdk) {
+			register(sdk) {
 				sdk.extensions.implement(LlamaRuntime, "runtime", { resolveExecutable });
 			},
 		}),
@@ -210,7 +210,7 @@ function shellStandIn(openSettings: (section: string | undefined) => void): Plug
 		manifest: shellManifest,
 		definitions: SHELL_DEFINITIONS,
 		entry: definePlugin({
-			activate(sdk) {
+			register(sdk) {
 				sdk.domainObjects.provide(Navigation, () => ({
 					initialState: { windows: {} },
 					methods: {
@@ -218,6 +218,8 @@ function shellStandIn(openSettings: (section: string | undefined) => void): Plug
 						openSettings: ({ section }) => openSettings(section),
 						goHome: unused,
 						openDialog: unused,
+						openTakeover: unused,
+						closeTakeover: unused,
 						reportLocation: unused,
 					},
 				}));
@@ -260,7 +262,7 @@ export async function bootLocalInferenceMain(options: BootOptions = {}) {
 	const shell: PluginRegistration = { manifest: shellManifest, definitions: SHELL_DEFINITIONS };
 	const { main } = await createTestKernelPair({
 		main: [
-			...(withoutCore ? [] : [{ ...core, entry: definePlugin({ activate() {} }) }]),
+			...(withoutCore ? [] : [{ ...core, entry: definePlugin({ register() {} }) }]),
 			...(withoutShell ? [] : [shellStandIn(openSettings)]),
 			...(plugins ?? []),
 			{
@@ -303,7 +305,7 @@ export async function bootLocalInferenceMain(options: BootOptions = {}) {
 			{
 				manifest,
 				definitions: LOCAL_INFERENCE_DEFINITIONS,
-				entry: definePlugin({ activate() {} }),
+				entry: definePlugin({ register() {} }),
 			},
 		],
 		mainHostServices: (pluginId) =>

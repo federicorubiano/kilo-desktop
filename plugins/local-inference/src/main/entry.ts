@@ -8,11 +8,11 @@
  *   the router, the proxy and the provider entry, as in origin. Activation
  *   refreshes the registry and publishes the entry (the proxy listens, no
  *   process yet), so kilo.core's first config sync already has it.
- * - The router process belongs to the `router` kernel service
+ * - The router process belongs to the `router` kernel daemon
  *   (`window-shown`, its own restart): starting it lets the service run the
  *   router when models are registered; stopping it (quit, or a restart from
  *   Diagnostics) stops the router and the proxy. `prepare`, `connect` and the
- *   proxy's model loads ask `kernel/services` for it first, so a failed start
+ *   proxy's model loads ask `kernel/daemons` for it first, so a failed start
  *   shows in Diagnostics. llama.cpp comes from `LOCAL_LLAMA_SERVER_PATH`, else
  *   the `kilo.local-inference/llama-runtime` contributions (e.g.
  *   kilo.environments' conda environment), read per start.
@@ -45,9 +45,9 @@ import path from "node:path";
 
 import {
 	definePlugin,
+	KernelDaemon,
+	KernelDaemons,
 	KernelError,
-	KernelService,
-	KernelServices,
 	mainHost,
 	type Contribution,
 	type PluginEntry,
@@ -66,7 +66,7 @@ import {
 	ModelLaunchRecipePoint,
 	modelLaunchRecipeSchema,
 	ModelServer,
-	ROUTER_SERVICE_KEY,
+	ROUTER_DAEMON_KEY,
 	type LocalModel,
 	type LocalModelsState,
 	type ModelCatalogAccess,
@@ -268,8 +268,15 @@ function resolveExecutable(sdk: PluginSdk): Promise<string> {
 export function createLocalInferenceMainEntry(
 	options: LocalInferenceMainOptions = {},
 ): PluginEntry {
+	let runImport: (() => Promise<void>) | undefined;
+	let teardown: (() => Promise<void>) | undefined;
+
 	return definePlugin({
-		async activate(sdk) {
+		async register(sdk) {
+			let activationStopped = false;
+			let disposed = false;
+			runImport = undefined;
+			teardown = undefined;
 			const host = mainHost(sdk);
 			const storageDir = host.storage.dir;
 			const modelsDir = path.join(storageDir, "models");
@@ -291,8 +298,8 @@ export function createLocalInferenceMainEntry(
 			const ensureRouter = async () => {
 				// A failed start shows in Diagnostics; the caller still gets the service's own answer.
 				await sdk.domainObjects
-					.get(KernelServices)
-					?.methods.ensureStarted({ key: ROUTER_SERVICE_KEY })
+					.get(KernelDaemons)
+					?.methods.ensureStarted({ key: ROUTER_DAEMON_KEY })
 					.catch(() => undefined);
 			};
 
@@ -474,22 +481,23 @@ export function createLocalInferenceMainEntry(
 			};
 
 			sdk.extensions.implement(AiProviderPoint, LOCAL_MODEL_SERVER_CONTRIBUTION, provider.source);
-			sdk.extensions.implement(KernelService, "router", {
+			sdk.extensions.implement(KernelDaemon, "router", {
 				start: () => service.start(),
 				stop: () => service.stop(),
 			});
 			const importModels = options.importAnacondaDesktopModels ?? importAnacondaDesktopModels;
-			sdk.extensions.implement(KernelService, "import", {
-				start: async () => {
-					if (registry.isAnacondaDesktopModelsImported()) return;
-					try {
-						await importModels((input) => service.add(input), sdk.logger);
-						registry.setAnacondaDesktopModelsImported(true);
-					} catch (error) {
-						sdk.logger.error(`Failed to import Anaconda Desktop models: ${errorMessage(error)}`);
-					}
-				},
-			});
+			runImport = async () => {
+				if (activationStopped || registry.isAnacondaDesktopModelsImported()) return;
+				try {
+					await importModels(
+						(input) => (activationStopped ? Promise.resolve() : service.add(input)),
+						sdk.logger,
+					);
+					if (!activationStopped) registry.setAnacondaDesktopModelsImported(true);
+				} catch (error) {
+					sdk.logger.error(`Failed to import Anaconda Desktop models: ${errorMessage(error)}`);
+				}
+			};
 			const tools = localInferenceTools({
 				openSettings: async () => {
 					await sdk.domainObjects
@@ -501,10 +509,17 @@ export function createLocalInferenceMainEntry(
 				sdk.extensions.implement(Tool, id, tool);
 			}
 
-			sdk.onDispose(async () => {
+			const disposeAll = async () => {
+				if (disposed) return;
+				disposed = true;
+				activationStopped = true;
 				usage.dispose();
 				await downloads.dispose();
 				service.dispose();
+			};
+			teardown = disposeAll;
+			sdk.onDispose(() => {
+				if (!disposed) void disposeAll();
 			});
 
 			try {
@@ -518,6 +533,15 @@ export function createLocalInferenceMainEntry(
 			});
 			sync();
 			sdk.logger.info(`Local inference publishes the "${LOCAL_AI_PROVIDER_ID}" provider.`);
+		},
+		async start() {
+			await runImport?.();
+		},
+		async stop() {
+			runImport = undefined;
+			const dispose = teardown;
+			teardown = undefined;
+			await dispose?.();
 		},
 	});
 }

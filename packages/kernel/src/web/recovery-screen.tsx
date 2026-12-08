@@ -11,12 +11,7 @@ import {
 	EmptyTitle,
 } from "@kilo-desktop/ui/components/empty";
 
-import {
-	KernelApp,
-	KernelPlugins,
-	KernelServices,
-	KernelWindows,
-} from "../builtins/domain-objects";
+import { KernelApp, KernelDaemons, KernelPlugins, KernelWindows } from "../builtins/domain-objects";
 import type { KernelIssue } from "../discovery";
 import type { DomainObjectState } from "../domain-object";
 import { useDomainObjectState, useKernel } from "./react";
@@ -29,7 +24,7 @@ const PLATFORM_NAMES = { mac: "macOS", windows: "Windows", linux: "Linux" } as c
 
 const selectApp = (state: DomainObjectState<typeof KernelApp>) => state;
 const selectPlugins = (state: DomainObjectState<typeof KernelPlugins>) => state;
-const selectServices = (state: DomainObjectState<typeof KernelServices>) => state.services;
+const selectDaemons = (state: DomainObjectState<typeof KernelDaemons>) => state.daemons;
 
 const ICONS = {
 	healthy: CircleCheckIcon,
@@ -75,14 +70,14 @@ const plural = (count: number, noun: string) => `${count} ${noun}${count === 1 ?
 
 /**
  * Shown by the kernel when there is nothing else to render. Leads with what
- * did start (kernel, plugins, services); the warning tone and safe mode are
+ * did start (kernel, plugins, daemons); the warning tone and safe mode are
  * reserved for when something actually failed.
  */
 export function RecoveryScreen({ reason }: { readonly reason: RecoveryReason }) {
 	const kernel = useKernel();
 	const app = useDomainObjectState(KernelApp, selectApp);
 	const plugins = useDomainObjectState(KernelPlugins, selectPlugins);
-	const services = useDomainObjectState(KernelServices, selectServices);
+	const daemons = useDomainObjectState(KernelDaemons, selectDaemons);
 	const localIssues = useSyncExternalStore(
 		(onChange) => kernel.onIssuesChange(onChange),
 		() => kernel.issues(),
@@ -93,8 +88,8 @@ export function RecoveryScreen({ reason }: { readonly reason: RecoveryReason }) 
 		.filter((plugin) => plugin.state === "active")
 		.map((plugin) => plugin.displayName);
 	const turnedOff = (plugins?.disabled ?? []).map((id) => plugins?.plugins[id]?.displayName ?? id);
-	const runningServices = Object.values(services ?? {}).filter(
-		(service) => service.status === "ready",
+	const runningDaemons = Object.values(daemons ?? {}).filter(
+		(daemon) => daemon.status === "ready",
 	).length;
 
 	const situation: Situation =
@@ -139,7 +134,7 @@ export function RecoveryScreen({ reason }: { readonly reason: RecoveryReason }) 
 									{plural(started.length, "plugin")} started: {started.join(", ")}
 								</li>
 							) : null}
-							{runningServices > 0 ? <li>{plural(runningServices, "service")} running</li> : null}
+							{runningDaemons > 0 ? <li>{plural(runningDaemons, "daemon")} running</li> : null}
 							{turnedOff.length > 0 ? (
 								<li>
 									{plural(turnedOff.length, "plugin")} turned off: {turnedOff.join(", ")}

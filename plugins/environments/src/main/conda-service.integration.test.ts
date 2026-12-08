@@ -47,7 +47,7 @@ async function createServiceHost() {
 		},
 		async register(backend: CondaBackend, queue: JobQueue) {
 			const entry = definePlugin({
-				activate(sdk) {
+				register(sdk) {
 					service = createCondaService({
 						backend,
 						queue,

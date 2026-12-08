@@ -41,7 +41,7 @@ export function describePicked(map: DomainMap, picked: Pickable): Description | 
 				"Lives in": where(domain.process),
 				Events: domain.events.length ? domain.events.join(", ") : "none",
 				Subscribers: usersOf(map, domain.id).join(", ") || "none",
-				...(domain.provided ? {} : { Status: "not provided" }),
+				...(domain.provided ? {} : { Status: "inactive" }),
 			},
 		};
 	}
@@ -58,9 +58,13 @@ export function describePicked(map: DomainMap, picked: Pickable): Description | 
 	}
 	if (picked.kind === "contribution") {
 		const { contribution } = picked;
-		const listening = map.uses
-			.filter((use) => use.targetKind === "contribution" && use.targetKey === contribution.key)
-			.map((use) => use.domainId);
+		const listening = [
+			...new Set(
+				map.uses
+					.filter((use) => use.targetKind === "contribution" && use.targetKey === contribution.key)
+					.map((use) => use.domainId),
+			),
+		];
 		return {
 			title: `${contribution.id} (contribution)`,
 			rows: {

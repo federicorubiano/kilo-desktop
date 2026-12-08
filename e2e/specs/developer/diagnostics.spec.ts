@@ -14,7 +14,7 @@ test.describe("Diagnostics @smoke", () => {
 		await diagnosticsPage.verifyPluginActive("kilo.developer");
 		await diagnosticsPage.openFlags();
 		await diagnosticsPage.verifyFlagOrigin("developer", "override");
-		await diagnosticsPage.openServices();
-		await diagnosticsPage.verifyServiceListed("kilo.core/server");
+		await diagnosticsPage.openDaemons();
+		await diagnosticsPage.verifyDaemonListed("kilo.core/server");
 	});
 });

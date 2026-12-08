@@ -41,6 +41,9 @@ function coreWithModels(sdk: PluginSdk) {
 		initialState,
 		methods: {
 			connectAiProvider: unused,
+			authorizeAiProviderOAuth: unused,
+			completeAiProviderOAuth: unused,
+			cancelAiProviderOAuth: () => undefined,
 			disconnectAiProvider: unused,
 			saveCustomAiProvider: unused,
 			customAiProvider: async () => null,

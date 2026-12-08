@@ -34,7 +34,7 @@ import { fakeWorkSessionsMain, type FakeWorkSessionsMainOptions } from "./fake-w
 export { SIGNED_IN, SIGNED_OUT } from "./fake-core";
 
 /** An entry that does nothing: main only takes window calls from plugins that run there. */
-export const EMPTY_ENTRY: PluginEntry = definePlugin({ activate: () => {} });
+export const EMPTY_ENTRY: PluginEntry = definePlugin({ register: () => {} });
 
 /**
  * kilo.shell's navigation and notifications in main, recording settings
@@ -49,7 +49,7 @@ export function fakeShellMain() {
 	};
 	let navigation: DomainObjectProvider<typeof Navigation> | undefined;
 	const entry: PluginEntry = definePlugin({
-		activate(sdk) {
+		register(sdk) {
 			navigation = sdk.domainObjects.provide(Navigation, () => ({
 				initialState: { windows: {} },
 				methods: {
@@ -57,6 +57,8 @@ export function fakeShellMain() {
 					openSettings: ({ section }) => calls.openSettings(section),
 					goHome: () => undefined,
 					openDialog: ({ dialog, input }) => calls.openDialog(dialog, input),
+					openTakeover: () => undefined,
+					closeTakeover: () => undefined,
 					reportLocation: () => undefined,
 				},
 			}));
@@ -111,7 +113,7 @@ export async function renderInKernel(ui: ReactNode, options: RenderInKernelOptio
 	const host = await createTestKernelPair({
 		host: createTestHost(),
 		main: [
-			{ manifest: coreManifest, definitions: CORE_DEFINITIONS, entry: { activate: core.activate } },
+			{ manifest: coreManifest, definitions: CORE_DEFINITIONS, entry: { register: core.activate } },
 			{ manifest: shell.manifest, definitions: shell.definitions, entry: shell.entry },
 			{
 				manifest: workSessionsManifest,

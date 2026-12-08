@@ -47,15 +47,18 @@ function DialogContent({
 	overlayClassName,
 	children,
 	showCloseButton = true,
+	container,
 	...props
 }: DialogPrimitive.Popup.Props & {
+	// local: portal container, for dialogs opened inside a layered surface (not in stock).
+	container?: DialogPrimitive.Portal.Props["container"] | undefined;
 	// local: overlay prop for nested dialogs (not in stock).
 	overlayClassName?: string | undefined;
 	showCloseButton?: boolean | undefined;
 }) {
 	const popupRef = useModalLayerRef(ref);
 	return (
-		<DialogPortal>
+		<DialogPortal container={container}>
 			<DialogOverlay className={overlayClassName} />
 			<DialogPrimitive.Popup
 				ref={popupRef}

@@ -57,7 +57,7 @@ export function flagSource(initial: Record<string, FlagValue> = {}) {
 			contributes: { extensions: { "kernel/flag-source": [{ id: "source" }] } },
 		}),
 		main: {
-			activate: (sdk) => {
+			register: (sdk) => {
 				sdk.extensions.implement(KernelFlagSource, "source", source);
 			},
 		},
@@ -87,7 +87,7 @@ export function accounts(primary: AccountInput | null, linked?: AccountInput) {
 			},
 		}),
 		main: {
-			activate: (sdk) => {
+			register: (sdk) => {
 				sdk.extensions.implement(KernelIdentityProvider, "primary", source(primary));
 				if (linked) {
 					sdk.extensions.implement(KernelLinkedAccount, "linked", source(linked));
@@ -122,18 +122,17 @@ export const Jobs = defineDomainObject({
 	objectType: Job,
 });
 
-/** A plugin that offers a point, domain objects and an object type, contributes to several, runs a service and uses permissions. */
+/** A plugin that offers a point, domain objects and an object type, contributes to several, runs a daemon and uses permissions. */
 export function agentServer(): GuestPlugin {
 	return {
 		...contributor(
 			"acme.server",
 			{
-				"kernel/service": [
-					{ id: "daemon", title: "Agent server", kind: "daemon", startOn: "activation" },
+				"kernel/daemon": [
+					{ id: "daemon", title: "Agent server", startOn: "activation" },
 					{
 						id: "index",
 						title: "Index files",
-						kind: "task",
 						startOn: "first-use",
 						restart: { policy: "never" },
 					},
