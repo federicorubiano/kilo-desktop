@@ -19,12 +19,14 @@ import {
 	isolationOptions,
 	placeWorkSession,
 	removeWorkSessionCopy,
+	type Placement,
 } from "./isolation";
 import { importOriginWorkSessions, reopenOriginArchives } from "./origin";
 import { WorkSessionRegistry } from "./registry";
 
 export interface WorkSessionsOptions {
 	readonly createId?: () => string;
+	readonly createGroupId?: () => string;
 	readonly now?: () => number;
 	/** Origin's kilo-ui database, imported once. */
 	readonly originDatabase?: string;
@@ -52,6 +54,7 @@ const errorText = (error: unknown) => (error instanceof Error ? error.message : 
  */
 export function activateWorkSessions(sdk: PluginSdk, options: WorkSessionsOptions = {}): void {
 	const createId = options.createId ?? (() => `wses_${randomUUID()}`);
+	const createGroupId = options.createGroupId ?? (() => `wgrp_${randomUUID()}`);
 	const now = options.now ?? Date.now;
 	const store = workSessionsStore(sdk);
 
@@ -63,25 +66,11 @@ export function activateWorkSessions(sdk: PluginSdk, options: WorkSessionsOption
 			methods: {
 				create: async ({ workspaceId, title, isolation }) => {
 					const placement = await placeWorkSession(ctx, workspaceId ?? null, isolation);
-					const timestamp = now();
-					const trimmed = title?.trim();
-					const workSession: WorkSession = {
-						id: createId(),
-						title: trimmed || defaultWorkSessionTitle(timestamp),
-						titleSource: trimmed ? "user" : "default",
-						pinned: false,
-						archived: false,
-						archiveChangedAt: timestamp,
+					const workSession = newWorkSession({
 						workspaceId: workspaceId ?? null,
-						branch: placement?.branch ?? null,
-						directory: placement?.directory ?? null,
-						chatIds: [],
-						createdAt: timestamp,
-						updatedAt: timestamp,
-						...(placement ? { isolation: placement.isolation } : {}),
-						...(placement?.baseRef ? { baseRef: placement.baseRef } : {}),
-						...(placement?.created ? { copyCreated: true } : {}),
-					};
+						title,
+						placement,
+					});
 					try {
 						registry.add(workSession);
 					} catch (error) {
@@ -89,6 +78,34 @@ export function activateWorkSessions(sdk: PluginSdk, options: WorkSessionsOption
 						throw new KernelError("INTERNAL", `Could not save the session: ${errorText(error)}`);
 					}
 					return workSession;
+				},
+				createGroup: async ({ workspaceId, baseBranch, count }) => {
+					const isolation = { kind: "new-copy" as const, ...(baseBranch ? { baseBranch } : {}) };
+					// Asked for together: the `vcs` contribution serializes a repository's mutations itself.
+					const placed = await Promise.allSettled(
+						Array.from({ length: count }, () => placeWorkSession(ctx, workspaceId, isolation)),
+					);
+					const placements = placed.flatMap((result) =>
+						result.status === "fulfilled" && result.value ? [result.value] : [],
+					);
+					const discardAll = () =>
+						Promise.all(placements.map((placement) => discardPlacement(ctx, placement)));
+					const failed = placed.find((result) => result.status === "rejected");
+					if (failed) {
+						await discardAll();
+						throw failed.reason;
+					}
+					const groupId = createGroupId();
+					const group = placements.map((placement) =>
+						newWorkSession({ workspaceId, placement, groupId }),
+					);
+					try {
+						registry.addAll(group);
+					} catch (error) {
+						await discardAll();
+						throw new KernelError("INTERNAL", `Could not save the sessions: ${errorText(error)}`);
+					}
+					return group;
 				},
 				createChat: async ({ id, agent, model, title }) => {
 					const workSession = requireWorkSession(id);
@@ -180,6 +197,34 @@ export function activateWorkSessions(sdk: PluginSdk, options: WorkSessionsOption
 	});
 	const registry = new WorkSessionRegistry(store, provider);
 
+	function newWorkSession(input: {
+		readonly workspaceId: string | null;
+		readonly title?: string | undefined;
+		readonly placement: Placement | undefined;
+		readonly groupId?: string;
+	}): WorkSession {
+		const { placement } = input;
+		const timestamp = now();
+		const trimmed = input.title?.trim();
+		return {
+			id: createId(),
+			title: trimmed || defaultWorkSessionTitle(timestamp),
+			titleSource: trimmed ? "user" : "default",
+			pinned: false,
+			archived: false,
+			archiveChangedAt: timestamp,
+			workspaceId: input.workspaceId,
+			branch: placement?.branch ?? null,
+			directory: placement?.directory ?? null,
+			chatIds: [],
+			createdAt: timestamp,
+			updatedAt: timestamp,
+			...(placement ? { isolation: placement.isolation } : {}),
+			...(placement?.baseRef ? { baseRef: placement.baseRef } : {}),
+			...(placement?.created ? { copyCreated: true } : {}),
+			...(input.groupId ? { groupId: input.groupId } : {}),
+		};
+	}
 	function requireWorkSession(id: string): WorkSession {
 		const workSession = registry.find(id);
 		if (!workSession) throw new KernelError("NOT_FOUND", "Session not found.");

@@ -257,6 +257,7 @@ export function fakeWorkSessions(options: FakeWorkSessionsOptions = {}) {
 				initialState: { workSessions: [...(options.workSessions ?? [])] },
 				methods: {
 					create: unused,
+					createGroup: unused,
 					createChat: unused,
 					forkChat: unused,
 					rename: unused,

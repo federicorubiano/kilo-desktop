@@ -248,6 +248,7 @@ export async function bootGitHost(options: GitHostOptions = {}) {
 				initialState: { workSessions: options.workSessions ?? [workSession(WORK_SESSION_ID)] },
 				methods: {
 					create: unused("create"),
+					createGroup: unused("createGroup"),
 					createChat: unused("createChat"),
 					forkChat: unused("forkChat"),
 					rename: unused("rename"),

@@ -47,6 +47,12 @@ export class WorkSessionRegistry {
 		this.announceCreated(workSession);
 	}
 
+	/** Saves several work sessions in one write, so a group is listed whole or not at all. */
+	addAll(workSessions: readonly WorkSession[]): void {
+		this.save([...this.list(), ...workSessions]);
+		for (const workSession of workSessions) this.announceCreated(workSession);
+	}
+
 	announceCreated(workSession: WorkSession): void {
 		this.#provider.emit("created", { workSession });
 	}

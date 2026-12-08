@@ -168,6 +168,7 @@ export function createSessionsHost(options: SessionsHostOptions = {}): SessionsH
 				initialState: { workSessions: [session()] },
 				methods: {
 					create: unused,
+					createGroup: unused,
 					createChat: unused,
 					forkChat: unused,
 					rename: unused,

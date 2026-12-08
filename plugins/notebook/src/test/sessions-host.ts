@@ -148,6 +148,7 @@ export function createSessionsHost(initialPanes: readonly Pane[] = []): Sessions
 				initialState: { workSessions: [session()] },
 				methods: {
 					create: unused,
+					createGroup: unused,
 					createChat: unused,
 					forkChat: unused,
 					rename: unused,

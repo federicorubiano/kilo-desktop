@@ -166,6 +166,7 @@ function fakeWorkSessions(
 				initialState: { workSessions: [...(options.workSessions ?? [workSession("s1")])] },
 				methods: {
 					create: unused,
+					createGroup: unused,
 					createChat: unused,
 					forkChat: unused,
 					rename: unused,

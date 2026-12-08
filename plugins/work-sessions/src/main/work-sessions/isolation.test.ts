@@ -183,6 +183,121 @@ describe("creating a work session with isolation", () => {
 	});
 });
 
+describe("creating a group of work sessions to compare", () => {
+	const WORKTREES = "/projects/app/.kilo/worktrees";
+
+	it("creates each work session in its own copy from the same base, sharing a group id", async () => {
+		const { workSessions, vcs, log } = await boot();
+		vcs.copyNames = ["brave-fox", "calm-owl", "keen-elk"];
+
+		const group = await workSessions.methods.createGroup({
+			workspaceId: "w1",
+			baseBranch: "develop",
+			count: 3,
+		});
+
+		expect(log).toEqual([
+			"create /projects/app from develop",
+			"create /projects/app from develop",
+			"create /projects/app from develop",
+		]);
+		expect(group.map(({ directory, branch }) => ({ directory, branch }))).toEqual([
+			{ directory: `${WORKTREES}/brave-fox`, branch: "kilo/brave-fox" },
+			{ directory: `${WORKTREES}/calm-owl`, branch: "kilo/calm-owl" },
+			{ directory: `${WORKTREES}/keen-elk`, branch: "kilo/keen-elk" },
+		]);
+		for (const workSession of group) {
+			expect(workSession).toMatchObject({
+				workspaceId: "w1",
+				isolation: "new-copy",
+				baseRef: "origin/develop",
+				copyCreated: true,
+			});
+		}
+		const groupIds = new Set(group.map((workSession) => workSession.groupId));
+		expect(groupIds.size).toBe(1);
+		expect([...groupIds][0]).toMatch(/^wgrp_.+/);
+		expect(workSessions.getState().workSessions).toEqual(group);
+	});
+
+	it("gives each group its own id, and a work session created alone none", async () => {
+		const { workSessions } = await boot();
+
+		const [first] = await workSessions.methods.createGroup({ workspaceId: "w1", count: 2 });
+		const [second] = await workSessions.methods.createGroup({ workspaceId: "w1", count: 2 });
+		const alone = await workSessions.methods.create({
+			workspaceId: "w1",
+			isolation: { kind: "new-copy" },
+		});
+
+		expect(first?.groupId).not.toBe(second?.groupId);
+		expect(alone.groupId).toBeUndefined();
+	});
+
+	it("creates none when one copy can't be made, removing the copies already made", async () => {
+		const { workSessions, vcs, log } = await boot();
+		vcs.copyNames = ["brave-fox", "calm-owl"];
+		vcs.failCreateAt = 3;
+
+		await expect(
+			workSessions.methods.createGroup({ workspaceId: "w1", count: 3 }),
+		).rejects.toMatchObject({
+			code: "CONFLICT",
+			message: "Could not create the copy: worktree add failed",
+		});
+
+		expect(log.slice(3).toSorted()).toEqual([
+			`remove ${WORKTREES}/brave-fox`,
+			`remove ${WORKTREES}/calm-owl`,
+		]);
+		expect(workSessions.getState().workSessions).toEqual([]);
+	});
+
+	it("removes every copy it created when the group can't be saved", async () => {
+		const failing = storageWithWorkspaces();
+		const kv = failing.kv.bind(failing);
+		failing.kv = ((options) =>
+			options.namespace === "work-sessions"
+				? {
+						...kv(options),
+						set: () => {
+							throw new Error("disk full");
+						},
+					}
+				: kv(options)) as typeof failing.kv;
+		const { workSessions, vcs, log } = await boot({ storage: failing });
+		vcs.copyNames = ["brave-fox", "calm-owl"];
+
+		await expect(
+			workSessions.methods.createGroup({ workspaceId: "w1", count: 2 }),
+		).rejects.toMatchObject({ code: "INTERNAL", message: expect.stringContaining("disk full") });
+
+		expect(log.slice(2).toSorted()).toEqual([
+			`remove ${WORKTREES}/brave-fox`,
+			`remove ${WORKTREES}/calm-owl`,
+		]);
+	});
+
+	it("needs version control, a workspace and between two and four work sessions", async () => {
+		const { workSessions } = await boot();
+		const withoutVcs = await boot({ vcs: false });
+
+		await expect(
+			withoutVcs.workSessions.methods.createGroup({ workspaceId: "w1", count: 2 }),
+		).rejects.toMatchObject({ code: "UNAVAILABLE" });
+		await expect(
+			workSessions.methods.createGroup({ workspaceId: "w9", count: 2 }),
+		).rejects.toMatchObject({ code: "NOT_FOUND" });
+		await expect(
+			workSessions.methods.createGroup({ workspaceId: "w1", count: 1 }),
+		).rejects.toMatchObject({ code: "VALIDATION" });
+		await expect(
+			workSessions.methods.createGroup({ workspaceId: "w1", count: 5 }),
+		).rejects.toMatchObject({ code: "VALIDATION" });
+		expect(workSessions.getState().workSessions).toEqual([]);
+	});
+});
+
 describe("isolation options", () => {
 	it("lists the workspace's branches and other copies", async () => {
 		const { workSessions } = await boot();

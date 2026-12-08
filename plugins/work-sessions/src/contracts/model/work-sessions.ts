@@ -29,6 +29,9 @@ export function defaultWorkSessionTitle(createdAt: number): string {
 export const WORK_SESSION_ISOLATION_KINDS = ["local", "new-copy", "existing-copy"] as const;
 export type WorkSessionIsolationKind = (typeof WORK_SESSION_ISOLATION_KINDS)[number];
 
+/** The most work sessions one group holds, as in the VS Code Agent Manager's Multi-Version Mode. */
+export const MAX_WORK_SESSION_GROUP_SIZE = 4;
+
 export const workSessionSchema = z.object({
 	/** `wses_…` — never a chat id. */
 	id: z.string(),
@@ -62,6 +65,11 @@ export const workSessionSchema = z.object({
 	baseRef: z.string().optional(),
 	/** True when kilo.work-sessions created the copy (not one picked from existing ones). */
 	copyCreated: z.boolean().optional(),
+	/**
+	 * `wgrp_…`, shared by the work sessions `createGroup` made together to
+	 * compare the same work done several ways. Absent for one created alone.
+	 */
+	groupId: z.string().optional(),
 });
 export type WorkSession = z.output<typeof workSessionSchema>;
 
@@ -139,6 +147,20 @@ export const WorkSessions = defineDomainObject({
 				isolation: workSessionIsolationSchema.optional(),
 			}),
 			workSessionSchema,
+		),
+		/**
+		 * Creates `count` work sessions to compare, each in its own new copy
+		 * cut from `baseBranch` (default: the default branch) and all sharing a
+		 * `groupId`. All or none: when one copy can't be made, the copies
+		 * already made are removed again and no work session is created.
+		 */
+		createGroup: method(
+			z.object({
+				workspaceId: z.string().min(1),
+				baseBranch: z.string().min(1).optional(),
+				count: z.number().int().min(2).max(MAX_WORK_SESSION_GROUP_SIZE),
+			}),
+			z.array(workSessionSchema),
 		),
 		/**
 		 * Creates a Kilo chat in the work session (`kilo.core/chats`), stamped

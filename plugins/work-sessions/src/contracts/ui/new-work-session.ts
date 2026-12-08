@@ -53,6 +53,30 @@ export interface StartedWorkSession {
 	discard(): Promise<void>;
 }
 
+/** One of the work sessions a group start created. */
+export interface StartedGroupMember {
+	readonly workSessionId: string;
+	/** Its own copy. */
+	readonly directory: string | null;
+	readonly workspaceId: string | null;
+	readonly branch: string | null;
+}
+
+/**
+ * Work sessions the starter created together to compare (`WorkSessions`
+ * `createGroup`), each in its own copy, not yet shown. The starter must end
+ * the start with `finish`: the New Session page takes no input until it does.
+ */
+export interface StartedWorkSessionGroup {
+	readonly groupId: string;
+	/** In the order they were created. */
+	readonly workSessions: readonly StartedGroupMember[];
+	/** Deletes one member again (and its copy) when the starter couldn't use it; the start goes on. */
+	discard(workSessionId: string): Promise<void>;
+	/** Ends the start: opens the first member that wasn't discarded, when there is one. */
+	finish(): Promise<void>;
+}
+
 /** What the work session starter is given on the New Session page. */
 export interface WorkSessionStarterProps {
 	/** The workspace a work session would start in; null for none. */
@@ -73,6 +97,17 @@ export interface WorkSessionStarterProps {
 	 * can't.
 	 */
 	start(): Promise<StartedWorkSession>;
+	/**
+	 * Whether `startGroup` can run: the workspace is under version control and
+	 * a new copy is chosen above the starter, so each member gets its own.
+	 */
+	readonly canStartGroup: boolean;
+	/**
+	 * Creates `count` work sessions to compare in the workspace, each in a new
+	 * copy cut from the base chosen above the starter, without opening any.
+	 * Rejects (having said why) when it can't; none is created then.
+	 */
+	startGroup(count: number): Promise<StartedWorkSessionGroup>;
 }
 
 /**

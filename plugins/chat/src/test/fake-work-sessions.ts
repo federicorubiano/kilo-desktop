@@ -94,6 +94,7 @@ const unused = () => {
 export function fakeWorkSessionsMain(options: FakeWorkSessionsMainOptions = {}) {
 	const calls = {
 		create: vi.fn(),
+		createGroup: vi.fn(),
 		createChat: vi.fn(),
 		forkChat: vi.fn(),
 		remove: vi.fn(),
@@ -184,6 +185,27 @@ export function fakeWorkSessionsMain(options: FakeWorkSessionsMainOptions = {}) 
 					});
 					workSessions.emit("created", { workSession: created });
 					return created;
+				},
+				createGroup: (input) => {
+					calls.createGroup(input);
+					const first = workSessions.state.workSessions.length;
+					const group = Array.from({ length: input.count }, (_, index) =>
+						workSession({
+							id: `wses_new_${first + index}`,
+							title: "New session",
+							titleSource: "default",
+							workspaceId: input.workspaceId,
+							branch: `kilo/new-${first + index}`,
+							directory: `/projects/app/.kilo/worktrees/new-${first + index}`,
+							isolation: "new-copy",
+							groupId: `wgrp_${first}`,
+						}),
+					);
+					workSessions.setState({
+						workSessions: [...workSessions.state.workSessions, ...group],
+					});
+					for (const created of group) workSessions.emit("created", { workSession: created });
+					return group;
 				},
 				createChat: async ({ id, agent, model, title }, caller) => {
 					calls.createChat({ id, agent, model, title, caller: caller.pluginId });

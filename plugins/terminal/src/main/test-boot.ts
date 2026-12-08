@@ -125,6 +125,7 @@ function fakeWorkSessionsMain(initial: Record<string, WorkSessionPanes>, primary
 				initialState: { workSessions: [WORK_SESSION] },
 				methods: {
 					create: () => WORK_SESSION,
+					createGroup: unused,
 					createChat: unused,
 					forkChat: unused,
 					rename: () => WORK_SESSION,

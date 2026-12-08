@@ -209,7 +209,12 @@ export class FakeVcs {
 		{ path: "/projects/app/.kilo/worktrees/old", name: "old", branch: "kilo/old", isMain: false },
 	];
 	failCreate = false;
+	/** Fails the nth `createCopy` call (1-based), the ones before it succeeding. */
+	failCreateAt: number | null = null;
+	/** Names for the copies created next, in order; `brave-fox` once it runs out. */
+	copyNames: string[] = [];
 	failRemove = false;
+	#creates = 0;
 	readonly links: { directory: string; chatId: string; baseRef?: string | undefined }[] = [];
 
 	constructor(readonly log: string[] = []) {}
@@ -222,10 +227,14 @@ export class FakeVcs {
 		copies: async () => (this.branchesResult ? this.copyList : null),
 		createCopy: async ({ directory, baseBranch }) => {
 			this.log.push(`create ${directory} from ${baseBranch ?? "default"}`);
-			if (this.failCreate) throw new KernelError("CONFLICT", "worktree add failed");
+			this.#creates += 1;
+			if (this.failCreate || this.failCreateAt === this.#creates) {
+				throw new KernelError("CONFLICT", "worktree add failed");
+			}
+			const name = this.copyNames.shift() ?? "brave-fox";
 			return {
-				directory: `${directory}/.kilo/worktrees/brave-fox`,
-				branch: "kilo/brave-fox",
+				directory: `${directory}/.kilo/worktrees/${name}`,
+				branch: `kilo/${name}`,
 				baseRef: `origin/${baseBranch ?? "main"}`,
 			};
 		},

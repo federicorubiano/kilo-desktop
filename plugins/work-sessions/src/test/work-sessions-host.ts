@@ -161,6 +161,7 @@ export interface WorkSessionsMainState {
 export function fakeWorkSessionsMain(initial: WorkSessionsMainState = {}) {
 	const calls = {
 		create: vi.fn(),
+		createGroup: vi.fn(),
 		rename: vi.fn(),
 		setPinned: vi.fn(),
 		setArchived: vi.fn(),
@@ -215,6 +216,28 @@ export function fakeWorkSessionsMain(initial: WorkSessionsMainState = {}) {
 						provider.setState({ workSessions: [...provider.state.workSessions, created] });
 						provider.emit("created", { workSession: created });
 						return created;
+					},
+					createGroup: async (input) => {
+						calls.createGroup(input);
+						fail();
+						const first = provider.state.workSessions.length + 1;
+						const group = Array.from({ length: input.count }, (_, index) =>
+							workSession(`wses_${first + index}`, {
+								title: DEFAULT_WORK_SESSION_TITLE,
+								titleSource: "default",
+								workspaceId: input.workspaceId,
+								branch: `kilo/copy-${first + index}`,
+								directory: `/copies/copy-${first + index}`,
+								isolation: "new-copy",
+								copyCreated: true,
+								groupId: `wgrp_${first}`,
+								createdAt: Date.now(),
+								updatedAt: Date.now(),
+							}),
+						);
+						provider.setState({ workSessions: [...provider.state.workSessions, ...group] });
+						for (const created of group) provider.emit("created", { workSession: created });
+						return group;
 					},
 					createChat: () => {
 						throw new KernelError("UNAVAILABLE", "No chats in this test.");

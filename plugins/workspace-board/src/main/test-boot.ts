@@ -67,6 +67,7 @@ function workSessionsStandIn(initial: readonly WorkSession[]) {
 					initialState: { workSessions: [...initial] },
 					methods: {
 						create: unused,
+						createGroup: unused,
 						createChat: unused,
 						forkChat: unused,
 						rename: unused,

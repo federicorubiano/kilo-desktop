@@ -26,6 +26,7 @@ import {
 	type PaneImplementation,
 	type PaneProps,
 	type StartedWorkSession,
+	type StartedWorkSessionGroup,
 	type WorkSession,
 	type WorkSessionIsolation,
 	type WorkSessionPanes,
@@ -273,7 +274,11 @@ export async function renderAgentPane(options: ChatHostOptions = {}) {
 		);
 	}
 
-	const starterCalls = { open: vi.fn<(workSessionId: string) => void>(), start: vi.fn() };
+	const starterCalls = {
+		open: vi.fn<(workSessionId: string) => void>(),
+		start: vi.fn(),
+		startGroup: vi.fn<(count: number) => void>(),
+	};
 	let starterFocusRequest = 0;
 	/** The New Session page around kilo.chat's starter, starting work sessions as kilo.work-sessions does. */
 	function Starter({
@@ -303,10 +308,49 @@ export async function renderAgentPane(options: ChatHostOptions = {}) {
 				},
 			};
 		};
+		const startGroup = async (count: number): Promise<StartedWorkSessionGroup> => {
+			starterCalls.startGroup(count);
+			setStarting(true);
+			await holdStart;
+			const domain = renderer.kernelSdk.domainObjects.get(WorkSessions)!;
+			const group = await domain.methods
+				.createGroup({ workspaceId: workspaceId!, count })
+				.catch((error: unknown) => {
+					setStarting(false);
+					throw error;
+				});
+			const discarded = new Set<string>();
+			return {
+				groupId: group[0]?.groupId ?? "",
+				workSessions: group.map((created) => ({
+					workSessionId: created.id,
+					directory: created.directory,
+					workspaceId: created.workspaceId,
+					branch: created.branch,
+				})),
+				discard: async (id) => {
+					discarded.add(id);
+					await domain.methods.remove({ id, removeCopy: true });
+				},
+				finish: async () => {
+					setStarting(false);
+					const first = group.find((created) => !discarded.has(created.id));
+					if (first) starterCalls.open(first.id);
+				},
+			};
+		};
 		return (
 			<RenderContribution<WorkSessionStarterProps>
 				contribution={contribution}
-				props={{ workspaceId, directory, starting, start, focusRequest }}
+				props={{
+					workspaceId,
+					directory,
+					starting,
+					start,
+					focusRequest,
+					canStartGroup: isolation?.kind === "new-copy",
+					startGroup,
+				}}
 			/>
 		);
 	}

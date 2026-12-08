@@ -236,6 +236,7 @@ export async function bootFilesHost(options: FilesHostOptions = {}) {
 				},
 				methods: {
 					create: unused("create"),
+					createGroup: unused("createGroup"),
 					createChat: unused("createChat"),
 					forkChat: unused("forkChat"),
 					rename: unused("rename"),

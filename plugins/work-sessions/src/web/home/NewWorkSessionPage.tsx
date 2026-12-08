@@ -20,6 +20,7 @@ import {
 	Workspaces,
 	type NewWorkSessionOptionProps,
 	type StartedWorkSession,
+	type StartedWorkSessionGroup,
 	type WorkSession,
 	type WorkSessionStarterProps,
 	type WorkspacesState,
@@ -34,6 +35,7 @@ import { useLauncherIsolation, type LauncherIsolation } from "./isolation/use-la
 import { useLauncherFocusRequest } from "./launcher-focus";
 import { LocationCapsule } from "./LocationCapsule";
 import { LocationField } from "./LocationField";
+import { startedGroup } from "./started-group";
 import { StartWithTool } from "./StartWithTool";
 import { WelcomeHeadline } from "./WelcomeHeadline";
 import { WorkspaceChip } from "./WorkspaceChip";
@@ -88,8 +90,51 @@ function useSessionCreation(isolation: LauncherIsolation) {
 			throw error;
 		}
 	};
+	/**
+	 * Creates `count` sessions to compare, each in a new copy from the chosen
+	 * base; the caller calls `release` once the group is finished.
+	 */
+	const createGroup = async (
+		count: number,
+	): Promise<{ group: WorkSession[]; release: () => void }> => {
+		if (!sessions) throw new Error("Sessions aren't available.");
+		if (inFlight.current) throw new Error("A session is already starting.");
+		inFlight.current = true;
+		setPhase("creating");
+		try {
+			const group = await sessions.methods.createGroup({
+				...(await groupPlacement(isolation, activeWorkspaceId)),
+				count,
+			});
+			setPhase("opening");
+			return { group, release: once(release) };
+		} catch (error) {
+			release();
+			throw error;
+		}
+	};
 	const busy = () => inFlight.current;
-	return { available: sessions !== null, phase, starting: phase !== null, busy, create, sessions };
+	return {
+		available: sessions !== null,
+		phase,
+		starting: phase !== null,
+		busy,
+		create,
+		createGroup,
+		sessions,
+	};
+}
+
+/** Where a group is created: every member needs its own copy, so a new copy must be chosen. */
+async function groupPlacement(
+	isolation: LauncherIsolation,
+	workspaceId: string | null,
+): Promise<{ workspaceId: string; baseBranch?: string }> {
+	const chosen = await isolation.resolve();
+	if (chosen?.kind !== "new-copy" || !workspaceId) {
+		throw new Error("Comparing needs each session in a new worktree.");
+	}
+	return { workspaceId, ...(chosen.baseBranch ? { baseBranch: chosen.baseBranch } : {}) };
 }
 
 function once(run: () => void): () => void {
@@ -286,6 +331,24 @@ export function NewWorkSessionPage() {
 		}
 	};
 
+	const startGroup = async (count: number): Promise<StartedWorkSessionGroup> => {
+		try {
+			const { group, release } = await creation.createGroup(count);
+			const sessions = creation.sessions!;
+			return startedGroup({
+				group,
+				remove: (id) => sessions.methods.remove({ id, removeCopy: true }),
+				open: async (workSessionId) => {
+					await navigator?.methods.openWorkSession({ workSessionId });
+				},
+				release,
+			});
+		} catch (error) {
+			reportFailure("Could not start sessions", "No session was created.")(error);
+			throw error;
+		}
+	};
+
 	return (
 		<LauncherPage
 			starting={creation.starting}
@@ -317,6 +380,8 @@ export function NewWorkSessionPage() {
 								starting: creation.starting,
 								focusRequest,
 								start,
+								canStartGroup: creation.available && isolation.value?.kind === "new-copy",
+								startGroup,
 							}}
 						/>
 					) : null
