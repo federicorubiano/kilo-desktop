@@ -4,11 +4,12 @@ import { useEffect, useRef, useState, type RefObject } from "react";
 
 import { useDomainObject } from "@kilo-desktop/kernel/web";
 import { Chats } from "@kilo-desktop/plugin-core/contracts";
+import { toast } from "@kilo-desktop/ui/components/sonner";
 import { useLatestRef } from "@kilo-desktop/ui/hooks/use-latest-ref";
 
 import { PromptQueues } from "../../contracts";
 import { KiloAttachmentAdapter } from "./attachment-adapter";
-import { createChatBackend, type ChatBackendOptions } from "./chat-backend";
+import { createChatBackend, type ChatBackendOptions, type CreatedChat } from "./chat-backend";
 import { handleFailedEdit } from "./failed-edit";
 import { createFirstPromptHandover, type UnsentMessage } from "./first-prompt-handover";
 import { createMainPromptQueue } from "./main-prompt-queue";
@@ -16,10 +17,11 @@ import type { QueuePromptOptions } from "./queued-prompt";
 
 const isWorking = (status: string | undefined) => status === "busy" || status === "retry";
 
-export interface ChatRuntimeOptions extends Omit<ChatBackendOptions, "getSystem"> {
+export interface ChatRuntimeOptions extends Omit<ChatBackendOptions, "getSystem" | "createChat"> {
 	/** The chat to open; absent for a draft. */
 	readonly chatId: string | null;
 	readonly getSystem: NonNullable<ChatBackendOptions["getSystem"]>;
+	readonly createChat: (message?: UnsentMessage) => Promise<CreatedChat>;
 	/** The thread's chat id once it is known (a draft's after its first send). */
 	readonly onChatId?: (chatId: string | undefined) => void;
 	/**
@@ -76,7 +78,7 @@ function chatRuntimeBackend(
 		services,
 		directoryOf: (chatId) => latest.current.directoryOf(chatId),
 		createChat: () => {
-			const create = () => latest.current.createChat();
+			const create = (message?: UnsentMessage) => latest.current.createChat(message);
 			return handover ? handover.createChat(create) : create();
 		},
 		onCreateFailed: (error) => latest.current.onCreateFailed?.(error),
@@ -114,6 +116,16 @@ export function useChatRuntime(options: ChatRuntimeOptions): AssistantRuntime {
 					keepDraft: (workSessionId, text) =>
 						latest.current.firstPromptHandover?.keepDraft(workSessionId, text),
 					onError: (error) => console.error("[kilo.chat] First message handover", error),
+					onComparisonError: ({ model }, error, uncertain) => {
+						toast.error(
+							`Could not ${uncertain ? "confirm" : "queue"} the prompt for ${model.providerID}/${model.modelID}`,
+							{
+								description: uncertain
+									? "Check this chat's transcript before retrying."
+									: `The text is in this session's draft. ${error instanceof Error ? error.message : ""}`,
+							},
+						);
+					},
 				})
 			: null,
 	);
@@ -147,7 +159,15 @@ export function useChatRuntime(options: ChatRuntimeOptions): AssistantRuntime {
 				return !!chatId && isWorking(chats?.[chatId]?.activity.status);
 			},
 			prompt: () => queuePromptOptions(latest.current),
-			...(handover ? { onTaken: () => handover.taken() } : {}),
+			...(handover
+				? {
+						onTaken: () => handover.taken(),
+						onComparisonSendFailed: () => {
+							const chatId = threadChatId.current;
+							if (chatId) latest.current.onPromptFailed?.(chatId);
+						},
+					}
+				: {}),
 			onError: (error) => console.error("[kilo.chat] Queued prompt", error),
 		});
 	const runtime = useOpenCodeRuntime({

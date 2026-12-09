@@ -29,7 +29,7 @@ import { useDefaultLayout } from "../shared/default-layout";
 import { registerNewWorkSessionStart } from "../shared/new-work-session-start";
 import { launchPane } from "../shared/pane-actions";
 import { usePaneKinds, type CanvasPaneKind } from "../shared/pane-kinds";
-import { reportFailure } from "../shared/report-failure";
+import { notify, reportFailure } from "../shared/report-failure";
 import { IsolationControl } from "./isolation/IsolationControl";
 import { useLauncherIsolation, type LauncherIsolation } from "./isolation/use-launcher-isolation";
 import { useLauncherFocusRequest } from "./launcher-focus";
@@ -42,10 +42,9 @@ import { WorkspaceChip } from "./WorkspaceChip";
 
 const selectWorkspaces = (state: WorkspacesState) => state.workspaces;
 
-function usePrimaryFolder(workspaceId: string | null): string | null {
+function useWorkspaceFolders(workspaceId: string | null) {
 	const workspaces = useDomainObjectState(Workspaces, selectWorkspaces) ?? [];
-	const folders = workspaces.find((workspace) => workspace.id === workspaceId)?.folders ?? [];
-	return (folders.find((folder) => folder.isPrimary) ?? folders[0])?.path ?? null;
+	return workspaces.find((workspace) => workspace.id === workspaceId)?.folders ?? [];
 }
 
 /** Where a start is: creating the session (and its worktree), then opening it. */
@@ -286,7 +285,8 @@ export function NewWorkSessionPage() {
 	const { activeWorkspaceId } = useWorkspacePickerSource();
 	const isolation = useLauncherIsolation(activeWorkspaceId);
 	const creation = useSessionCreation(isolation);
-	const directory = usePrimaryFolder(activeWorkspaceId);
+	const folders = useWorkspaceFolders(activeWorkspaceId);
+	const directory = (folders.find((folder) => folder.isPrimary) ?? folders[0])?.path ?? null;
 	const starter = useExtensions(WorkSessionStarter).find(
 		(contribution) => contribution.implementation,
 	);
@@ -335,9 +335,16 @@ export function NewWorkSessionPage() {
 		try {
 			const { group, release } = await creation.createGroup(count);
 			const sessions = creation.sessions!;
+			if (group[0]?.baseWarning) {
+				notify({
+					level: "warning",
+					title: "Comparison uses a local Git base",
+					description: group[0].baseWarning,
+				});
+			}
 			return startedGroup({
 				group,
-				remove: (id) => sessions.methods.remove({ id, removeCopy: true }),
+				remove: (id) => sessions.methods.remove({ id, removeCopy: true, onlyIfUnused: true }),
 				open: async (workSessionId) => {
 					await navigator?.methods.openWorkSession({ workSessionId });
 				},
@@ -380,7 +387,10 @@ export function NewWorkSessionPage() {
 								starting: creation.starting,
 								focusRequest,
 								start,
-								canStartGroup: creation.available && isolation.value?.kind === "new-copy",
+								canStartGroup:
+									creation.available &&
+									folders.length === 1 &&
+									isolation.value?.kind === "new-copy",
 								startGroup,
 							}}
 						/>

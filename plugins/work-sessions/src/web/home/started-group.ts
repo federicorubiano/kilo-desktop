@@ -23,16 +23,22 @@ export function startedGroup(input: {
 			branch,
 		})),
 		discard: async (workSessionId) => {
-			if (discarded.has(workSessionId)) return;
+			if (discarded.has(workSessionId) || !input.group.some(({ id }) => id === workSessionId))
+				return;
 			discarded.add(workSessionId);
-			await input.remove(workSessionId);
+			try {
+				await input.remove(workSessionId);
+			} catch (error) {
+				discarded.delete(workSessionId);
+				throw error;
+			}
 		},
-		finish: async () => {
+		finish: async ({ open = true } = {}) => {
 			if (finished) return;
 			finished = true;
 			const first = input.group.find(({ id }) => !discarded.has(id));
 			try {
-				if (first) await input.open(first.id);
+				if (open && first) await input.open(first.id);
 			} finally {
 				input.release();
 			}

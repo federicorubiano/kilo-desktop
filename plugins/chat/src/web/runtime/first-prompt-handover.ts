@@ -3,7 +3,7 @@ import type { CompleteAttachment } from "@assistant-ui/react";
 import type { DomainObjectHandle } from "@kilo-desktop/kernel";
 
 import type { PromptQueues } from "../../contracts";
-import type { ComparedChat, CreatedChat } from "./chat-backend";
+import { comparisonPromptOptions, type ComparisonRun, type CreatedChat } from "./chat-backend";
 import { prepareQueuedPrompt, type QueuePromptOptions } from "./queued-prompt";
 
 /*
@@ -30,11 +30,9 @@ import { prepareQueuedPrompt, type QueuePromptOptions } from "./queued-prompt";
  *   carried named, since a draft carries text alone.
  * - Only for threads whose unmount is final: a runtime a hidden Activity
  *   keeps still sends the message, which would then go twice.
- * - Chats created with the draft's to compare (`CreatedChat.compared`) have
- *   no thread: each is queued the same message in main as soon as the chats
- *   exist, with its own model and that model's default variant, whoever
- *   sends the draft's own. One that main can't take keeps it as its work
- *   session's draft.
+ * - Comparison siblings are queued from the same draft after all chats are
+ *   prepared. Main and the mounted thread use the launch's pinned settings.
+ *   A comparison enqueue with an uncertain outcome is not copied to a draft.
  */
 
 /** The message the composer is sending: its text as written and its attachments. */
@@ -49,6 +47,7 @@ export interface FirstPromptHandoverOptions {
 	/** Keeps the message main couldn't take as the work session's draft. */
 	readonly keepDraft: (workSessionId: string, text: string) => void;
 	readonly onError: (error: unknown) => void;
+	readonly onComparisonError?: (run: ComparisonRun, error: unknown, uncertain: boolean) => void;
 }
 
 /** The message as a draft, which carries text alone: its text, and the files it can no longer carry. */
@@ -64,9 +63,9 @@ export interface FirstPromptHandover {
 	/** The composer's latest draft with something in it: what a send would send. */
 	noteDraft(message: UnsentMessage): void;
 	/** Creates the draft's chat with `create`, keeping the noted message for it. */
-	createChat(create: () => Promise<CreatedChat>): Promise<CreatedChat>;
+	createChat(create: (message?: UnsentMessage) => Promise<CreatedChat>): Promise<CreatedChat>;
 	/** The thread took a message to send itself: nothing it noted or kept is handed over. */
-	taken(): void;
+	taken(): "comparison" | "ignore" | undefined;
 	/** The thread is mounted (again). */
 	attach(): void;
 	/** The thread is gone: a message it hasn't taken goes to main. */
@@ -87,11 +86,10 @@ export function createFirstPromptHandover(
 	let takes = 0;
 	/** The message the thread took before its chat was asked for. */
 	let takenMessage: UnsentMessage | undefined;
+	let comparisonTaken: boolean | undefined;
 
-	async function queueFor(chatId: string, message: UnsentMessage, prompt: QueuePromptOptions) {
-		const queue = options.queue();
-		if (!queue) throw new Error("The prompt couldn't be queued.");
-		const prepared = await prepareQueuedPrompt(
+	function prepare(chatId: string, message: UnsentMessage, prompt: QueuePromptOptions) {
+		return prepareQueuedPrompt(
 			{
 				content: message.text ? [{ type: "text", text: message.text }] : [],
 				attachments: message.attachments,
@@ -99,20 +97,29 @@ export function createFirstPromptHandover(
 			chatId,
 			prompt,
 		);
-		await queue.methods.enqueue({ chatId, id: crypto.randomUUID(), prompt: prepared });
 	}
 
-	async function promptCompared(chat: ComparedChat, message: UnsentMessage): Promise<void> {
+	async function promptCompared(
+		chatId: string,
+		workSessionId: string | undefined,
+		message: UnsentMessage,
+		run: ComparisonRun,
+		agent: string | undefined,
+	): Promise<void> {
+		let uncertain = false;
 		try {
-			await queueFor(chat.id, message, {
+			const queue = options.queue();
+			if (!queue) throw new Error("The prompt queue is unavailable.");
+			const prompt = await prepare(chatId, message, {
 				...options.prompt(),
-				getModel: () => chat.model,
-				getVariant: () => undefined,
+				...comparisonPromptOptions(run, agent),
 			});
+			uncertain = true;
+			await queue.methods.enqueue({ chatId, id: crypto.randomUUID(), prompt });
 		} catch (error) {
-			options.onError(error);
-			const draft = draftText(message);
-			if (draft) options.keepDraft(chat.workSessionId, draft);
+			if (options.onComparisonError) options.onComparisonError(run, error, uncertain);
+			else options.onError(error);
+			if (!uncertain && workSessionId) options.keepDraft(workSessionId, message.text);
 		}
 	}
 
@@ -121,8 +128,23 @@ export function createFirstPromptHandover(
 		kept = undefined;
 		if (!current) return;
 		const { chat, message } = current;
+		if (chat.comparison) {
+			comparisonTaken = true;
+			chat.comparison.onDetached();
+			await promptCompared(
+				chat.id,
+				chat.workSessionId,
+				message,
+				chat.comparison.primary,
+				chat.comparison.agent,
+			);
+			return;
+		}
 		try {
-			await queueFor(chat.id, message, options.prompt());
+			const queue = options.queue();
+			if (!queue) throw new Error("The prompt couldn't be queued.");
+			const prompt = await prepare(chat.id, message, options.prompt());
+			await queue.methods.enqueue({ chatId: chat.id, id: crypto.randomUUID(), prompt });
 		} catch (error) {
 			options.onError(error);
 			const draft = draftText(message);
@@ -138,9 +160,20 @@ export function createFirstPromptHandover(
 			const message = noted;
 			const takesBefore = takes;
 			const sending = message ?? takenMessage;
-			const chat = await create();
-			if (sending) {
-				for (const compared of chat.compared ?? []) void promptCompared(compared, sending);
+			noted = undefined;
+			takenMessage = undefined;
+			const chat = await create(sending);
+			if (chat.comparison && sending) {
+				comparisonTaken = !message || takes !== takesBefore;
+				for (const sibling of chat.comparison.siblings) {
+					void promptCompared(
+						sibling.id,
+						sibling.workSessionId,
+						sending,
+						sibling,
+						chat.comparison.agent,
+					);
+				}
 			}
 			if (message && takes === takesBefore) {
 				kept = { chat, message };
@@ -149,10 +182,14 @@ export function createFirstPromptHandover(
 			return chat;
 		},
 		taken() {
+			if (comparisonTaken) return "ignore";
+			const comparison = comparisonTaken === false;
+			if (comparison) comparisonTaken = true;
 			takes += 1;
-			takenMessage = noted ?? takenMessage;
+			takenMessage = kept ? undefined : noted;
 			noted = undefined;
 			kept = undefined;
+			return comparison ? "comparison" : undefined;
 		},
 		attach() {
 			attached = true;

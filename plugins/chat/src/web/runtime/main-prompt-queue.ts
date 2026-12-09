@@ -28,7 +28,8 @@ export interface MainPromptQueueOptions {
 	readonly chatWorking: () => boolean;
 	readonly prompt: () => QueuePromptOptions;
 	/** The thread handed a message over to be sent or queued. */
-	readonly onTaken?: () => void;
+	readonly onTaken?: () => "comparison" | "ignore" | undefined;
+	readonly onComparisonSendFailed?: () => void;
 	readonly onError: (error: unknown) => void;
 }
 
@@ -199,21 +200,23 @@ export function createMainPromptQueue(
 	}
 
 	async function enqueue(message: AppendMessage, steer: boolean): Promise<void> {
-		options.onTaken?.();
-		if (message.startRun === false || sendsDirectly(steer)) {
-			await sendDirectly(message);
+		const handover = options.onTaken?.();
+		if (handover === "ignore") return;
+		if (handover === "comparison" || message.startRun === false || sendsDirectly(steer)) {
+			await sendDirectly(message, handover === "comparison");
 			return;
 		}
 		await queueInMain(message, { steer });
 	}
 
-	async function sendDirectly(message: AppendMessage): Promise<void> {
+	async function sendDirectly(message: AppendMessage, comparison: boolean): Promise<void> {
 		try {
 			const outcome = await driver!.send(message);
-			if (outcome === "returned-to-composer") return;
+			if (outcome === "returned-to-composer" && comparison) options.onComparisonSendFailed?.();
 		} catch (error) {
 			options.onError(error);
-			await queueInMain(message, { failed: true });
+			if (comparison) options.onComparisonSendFailed?.();
+			else await queueInMain(message, { failed: true });
 		}
 	}
 

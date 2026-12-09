@@ -6,6 +6,7 @@ import {
 	Vcs,
 	Workspaces,
 	type IsolationOptions,
+	type VcsCopyBase,
 	type VcsImplementation,
 	type WorkSession,
 	type WorkSessionIsolation,
@@ -21,6 +22,8 @@ export interface Placement {
 	readonly directory?: string;
 	readonly branch?: string;
 	readonly baseRef?: string;
+	readonly baseCommit?: string;
+	readonly baseWarning?: string;
 	/** kilo.work-sessions created the copy, so it removes it again on failure. */
 	readonly created?: boolean;
 }
@@ -41,13 +44,16 @@ export function followVcs(sdk: Pick<PluginSdk, "extensions" | "context">): void 
 	sdk.extensions.subscribe(Vcs, publish);
 }
 
-function primaryFolder(sdk: IsolationSdk, workspaceId: string | null): string {
+function primaryFolder(sdk: IsolationSdk, workspaceId: string | null, comparison = false): string {
 	if (!workspaceId) throw new KernelError("VALIDATION", "Isolated sessions need a workspace.");
 	const workspace = sdk.domainObjects
 		.get(Workspaces)
 		?.getState()
 		.workspaces.find((candidate) => candidate.id === workspaceId);
 	if (!workspace) throw new KernelError("NOT_FOUND", "Workspace not found.");
+	if (comparison && workspace.folders.length !== 1) {
+		throw new KernelError("VALIDATION", "Comparing models requires a single-folder Git workspace.");
+	}
 	const primary = workspace.folders.find((folder) => folder.isPrimary) ?? workspace.folders[0];
 	if (!primary) throw new KernelError("VALIDATION", "The workspace has no primary folder.");
 	return primary.path;
@@ -67,10 +73,18 @@ export async function placeWorkSession(
 	sdk: IsolationSdk,
 	workspaceId: string | null,
 	isolation: WorkSessionIsolation | undefined,
+	comparison?: { readonly directory: string; readonly base: VcsCopyBase },
 ): Promise<Placement | undefined> {
 	if (!isolation) return undefined;
 	if (isolation.kind === "local") return { isolation: "local" };
-	const directory = primaryFolder(sdk, workspaceId);
+	const directory = primaryFolder(sdk, workspaceId, comparison !== undefined);
+	if (comparison && directory !== comparison.directory) {
+		throw new KernelError(
+			"CONFLICT",
+			"The workspace folder changed while preparing the comparison.",
+		);
+	}
+	const base = comparison?.base;
 	const vcs = vcsOf(sdk);
 	if (!vcs) throw new KernelError("UNAVAILABLE", NO_VCS);
 	if (isolation.kind === "existing-copy") {
@@ -83,6 +97,7 @@ export async function placeWorkSession(
 		.createCopy({
 			directory,
 			...(isolation.baseBranch ? { baseBranch: isolation.baseBranch } : {}),
+			...(base ? { base } : {}),
 		})
 		.catch((error: unknown) => rethrow("create the copy", error));
 	if (created.warning) sdk.logger.warn(`Copy ${created.directory}: ${created.warning}`);
@@ -91,8 +106,38 @@ export async function placeWorkSession(
 		directory: created.directory,
 		branch: created.branch,
 		...(created.baseRef ? { baseRef: created.baseRef } : {}),
+		...(base ? { baseCommit: base.commit } : {}),
+		...(base?.warning ? { baseWarning: base.warning } : {}),
 		created: true,
 	};
+}
+
+export async function pinComparisonBase(
+	sdk: IsolationSdk,
+	workspaceId: string,
+	baseBranch?: string,
+) {
+	const directory = primaryFolder(sdk, workspaceId, true);
+	const vcs = vcsOf(sdk);
+	if (!vcs) throw new KernelError("UNAVAILABLE", NO_VCS);
+	const base = await vcs.resolveCopyBase({ directory, ...(baseBranch ? { baseBranch } : {}) });
+	return { directory, base };
+}
+
+/** A checkout hook or external edit can add work even before the first prompt. */
+export async function removeUnusedComparisonCopy(
+	sdk: IsolationSdk,
+	directory: string,
+	baseCommit: string,
+): Promise<void> {
+	try {
+		await removeWorkSessionCopy(sdk, directory, baseCommit);
+	} catch (error) {
+		throw new KernelError(
+			"CONFLICT",
+			`Could not clean up worktree at ${directory}: ${errorText(error)}`,
+		);
+	}
 }
 
 /** Removes a copy this plugin created for a work session that couldn't be created. */
@@ -110,15 +155,20 @@ export async function discardPlacement(sdk: IsolationSdk, placement: Placement):
  * released first (best effort — a directory still in use only makes the
  * removal fail, which is reported), then the copy and its managed branch.
  */
-export async function removeWorkSessionCopy(sdk: IsolationSdk, directory: string): Promise<void> {
+export async function removeWorkSessionCopy(
+	sdk: IsolationSdk,
+	directory: string,
+	expectedHead?: string,
+): Promise<void> {
 	const vcs = vcsOf(sdk);
 	if (!vcs) throw new KernelError("UNAVAILABLE", NO_VCS);
 	try {
 		await sdk.domainObjects.get(KiloServer)?.methods.disposeInstance({ directory });
 	} catch (error) {
+		if (expectedHead) throw error;
 		sdk.logger.warn(`Could not release the Kilo instance for ${directory}: ${errorText(error)}`);
 	}
-	await vcs.removeCopy({ directory });
+	await vcs.removeCopy({ directory, ...(expectedHead ? { expectedHead } : {}) });
 }
 
 /** The branches and copies a new work session in the workspace can choose from. */

@@ -12,7 +12,7 @@ import manifest from "../../plugin.json";
 import { Board, BOARD_DEFINITIONS, BOARD_FEATURE_FLAG, BOARD_PLUGIN_ID } from "../contracts";
 import { createBoardMainEntry } from "../main/entry";
 import { boardWebEntry } from "./index";
-import { BOARD_MENU_ITEMS } from "./session-menu";
+import { createBoardMenuItems } from "./session-menu";
 
 /** The kernel's notes about contributions to points of plugins that aren't there. */
 const ABSENT_PLUGINS = /kilo\.(work-sessions|shell)\//;
@@ -61,7 +61,7 @@ describe("kilo.workspace-board without kilo.work-sessions, kilo.shell or telemet
 			renderer: [{ manifest, definitions: BOARD_DEFINITIONS, entry: boardWebEntry }],
 		});
 		const session = { id: "a" } as WorkSession;
-		for (const item of Object.values(BOARD_MENU_ITEMS)) {
+		for (const item of Object.values(createBoardMenuItems(() => [session]))) {
 			expect(item.appliesTo?.(session)).toBe(false);
 		}
 		await renderer.commands.execute(`${BOARD_PLUGIN_ID}/clear`);

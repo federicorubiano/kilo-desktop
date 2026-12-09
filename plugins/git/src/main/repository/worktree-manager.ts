@@ -15,6 +15,7 @@ import pLimit from "p-limit";
 import type { LimitFunction } from "p-limit";
 
 import { KernelError, type KernelLogger } from "@kilo-desktop/kernel";
+import type { VcsCopyBase } from "@kilo-desktop/plugin-work-sessions/contracts";
 
 import {
 	GitErrorCode,
@@ -33,6 +34,7 @@ import { nonInteractiveFetchEnv, resolvePrimaryRemote } from "../shared/remote-f
 import { GIT_NOT_FOUND_MESSAGE, unsupportedGitVersionToKernelError } from "../shared/git-errors";
 
 const MANAGED_BRANCH_PREFIX = "kilo/";
+const GIT_OBJECT_ID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 
 /** Whether `branch` carries the `kilo/` ownership marker of branches made for worktrees. */
 export function isManagedBranch(branch: string): boolean {
@@ -318,6 +320,27 @@ export class WorktreeManager {
 		return listing?.[0]?.path ?? resolve(cwd);
 	}
 
+	async resolveWorktreeBase(workingDirectory: string, baseBranch?: string): Promise<VcsCopyBase> {
+		try {
+			const mainRoot = await this.#repoLockKey(workingDirectory);
+			return await this.#withGitLock(mainRoot, async () => {
+				const { ref, warning } = await this.#prepareBase(workingDirectory, mainRoot, baseBranch);
+				const result = await this.#client.exec(
+					["rev-parse", "--verify", "--quiet", `${ref ?? "HEAD"}^{commit}`],
+					"pinWorktreeBase",
+					{ cwd: workingDirectory, successExitCodes: new Set([0, 1]) },
+				);
+				const commit = result.stdout.trim();
+				if (!GIT_OBJECT_ID.test(commit)) {
+					throw new KernelError("NOT_FOUND", `No starting commit found for ${ref ?? "HEAD"}.`);
+				}
+				return { commit, ...(ref ? { ref } : {}), ...(warning ? { warning } : {}) };
+			});
+		} catch (error) {
+			throw worktreeErrorToKernelError(error);
+		}
+	}
+
 	/**
 	 * Create a chat worktree at `<main root>/.kilo/worktrees/` on a fresh
 	 * `kilo/<friendly-words>` branch (or `kilo/<branch>` when a name is
@@ -328,6 +351,7 @@ export class WorktreeManager {
 	async createWorktree(input: {
 		workingDirectory: string;
 		baseBranch?: string;
+		base?: VcsCopyBase;
 		branch?: string;
 	}): Promise<GitWorktreeResult> {
 		try {
@@ -340,9 +364,13 @@ export class WorktreeManager {
 	async #createWorktreeInner(input: {
 		workingDirectory: string;
 		baseBranch?: string;
+		base?: VcsCopyBase;
 		branch?: string;
 	}): Promise<GitWorktreeResult> {
-		const { workingDirectory, baseBranch, branch } = input;
+		const { workingDirectory, baseBranch, base, branch } = input;
+		if (base && !GIT_OBJECT_ID.test(base.commit)) {
+			throw new KernelError("VALIDATION", "A pinned worktree base must be a full commit ID.");
+		}
 		const repositoryType = await this.#client.repositoryType(workingDirectory);
 		if (repositoryType.kind !== "regular") {
 			throw new KernelError("BUSINESS", "Worktrees need a regular git repository.");
@@ -376,6 +404,7 @@ export class WorktreeManager {
 				mainRoot,
 				worktreesDir,
 				...(baseBranch === undefined ? {} : { baseBranch }),
+				...(base === undefined ? {} : { base }),
 				...(branch === undefined ? {} : { requestedBranch: branch }),
 			}),
 		);
@@ -395,31 +424,17 @@ export class WorktreeManager {
 		mainRoot: string;
 		worktreesDir: string;
 		baseBranch?: string;
+		base?: VcsCopyBase;
 		requestedBranch?: string;
 	}): Promise<GitWorktreeResult> {
-		const { workingDirectory, mainRoot, worktreesDir, baseBranch, requestedBranch } = input;
-		const baseName = baseBranch ?? (await this.#resolveDefaultBranch(workingDirectory));
-		let warning: string | undefined;
-		let remote: string | undefined;
-		if (baseName !== null && baseName !== undefined) {
-			await this.#validateBaseBranch(workingDirectory, baseName);
-			({ warning, remote } = await this.#fetchBaseIfStale({
-				workingDirectory,
-				mainRoot,
-				baseName,
-			}));
-		}
-		// The remote-tracking ref is fresh only when the fetch happened (or
-		// the TTL cache answered for) a remote that has it.
-		const freshRemoteBase = remote !== undefined && warning === undefined;
+		const { workingDirectory, mainRoot, worktreesDir, baseBranch, base, requestedBranch } = input;
+		const { ref: baseRef, warning } =
+			base ?? (await this.#prepareBase(workingDirectory, mainRoot, baseBranch));
+		const commitish = base?.commit ?? (baseRef === undefined ? undefined : `${baseRef}^{commit}`);
 
 		for (let attempt = 0; ; attempt++) {
 			const branch = await this.#pickBranchName(workingDirectory, worktreesDir, requestedBranch);
 			const directory = join(worktreesDir, branch.replaceAll("/", "-"));
-			const baseRef = await this.#resolveBaseRef(workingDirectory, baseName, {
-				remote,
-				freshRemoteBase,
-			});
 
 			// Before registering anything: the exclude entry is harmless when
 			// no worktree exists yet, but a failed write after `addWorktree`
@@ -435,29 +450,29 @@ export class WorktreeManager {
 					// -b` from a remote-tracking ref would otherwise set upstream
 					// tracking on the branch, which then makes every semantic
 					// rename decline on the no-upstream guard.
-					...(baseRef === undefined ? {} : { commitish: `${baseRef}^{commit}` }),
+					...(commitish === undefined ? {} : { commitish }),
 				});
 			} catch (error) {
 				// Post-checkout hooks (husky/lefthook) can exit non-zero after a
 				// successful registration — only a hook-shaped failure on a
 				// registered worktree is tolerated; anything else surfaces
 				// even when the path happens to be registered (kilocode).
-				if (isHookError(error)) {
-					const registered = await this.#client
-						.worktrees({ cwd: workingDirectory })
-						.then((entries) => entries.some((entry) => this.#paths.same(entry.path, directory)))
-						.catch(() => false);
-					if (registered) {
-						return {
-							directory,
-							branch,
-							...(warning === undefined ? {} : { warning }),
-							...(baseRef === undefined ? {} : { baseRef }),
-						};
-					}
+				const registered =
+					isHookError(error) && (await this.#worktreeAt(workingDirectory, directory));
+				if (!registered) {
+					if (attempt === 0 && isAlreadyExistsError(error)) continue;
+					throw error;
 				}
-				if (attempt === 0 && isAlreadyExistsError(error)) continue;
-				throw error;
+			}
+
+			if (base) {
+				const entry = await this.#worktreeAt(workingDirectory, directory);
+				if (entry?.head !== base.commit || entry.branch !== `refs/heads/${branch}`) {
+					throw new KernelError(
+						"CONFLICT",
+						`Could not verify the starting commit of ${directory}. The worktree was left in place for inspection.`,
+					);
+				}
 			}
 
 			return {
@@ -467,6 +482,29 @@ export class WorktreeManager {
 				...(baseRef === undefined ? {} : { baseRef }),
 			};
 		}
+	}
+
+	#worktreeAt(workingDirectory: string, directory: string) {
+		return this.#client
+			.worktrees({ cwd: workingDirectory })
+			.then((entries) => entries.find((entry) => this.#paths.same(entry.path, directory)))
+			.catch(() => undefined);
+	}
+
+	async #prepareBase(workingDirectory: string, mainRoot: string, baseBranch?: string) {
+		const baseName = baseBranch ?? (await this.#resolveDefaultBranch(workingDirectory));
+		if (baseName == null) return {};
+		await this.#validateBaseBranch(workingDirectory, baseName);
+		const { warning, remote } = await this.#fetchBaseIfStale({
+			workingDirectory,
+			mainRoot,
+			baseName,
+		});
+		const ref = await this.#resolveBaseRef(workingDirectory, baseName, {
+			remote,
+			freshRemoteBase: remote !== undefined && warning === undefined,
+		});
+		return { ref, warning };
 	}
 
 	/**
@@ -626,12 +664,16 @@ export class WorktreeManager {
 	 * Idempotent: a path that is already gone or never registered still
 	 * drops the inferred `kilo/` branch; an unmanaged path is refused loudly.
 	 */
-	async removeWorktree(input: { path: string; deleteBranch?: boolean }): Promise<void> {
+	async removeWorktree(input: {
+		path: string;
+		deleteBranch?: boolean;
+		expectedHead?: string;
+	}): Promise<void> {
 		try {
 			const path = await this.#paths.canonical(input.path);
 			const repoKey = await this.#repoLockKey(path);
 			await this.#withGitLock(repoKey, () =>
-				this.#removeWorktreeLocked({ path, deleteBranch: input.deleteBranch !== false }),
+				this.#removeWorktreeLocked({ ...input, path, deleteBranch: input.deleteBranch !== false }),
 			);
 		} catch (error) {
 			throw worktreeErrorToKernelError(error);
@@ -650,7 +692,11 @@ export class WorktreeManager {
 	 * pre-hardening behavior: `git worktree remove --force`, a best-effort
 	 * `rm` of the original path, and a prune.
 	 */
-	async #removeWorktreeLocked(input: { path: string; deleteBranch: boolean }): Promise<void> {
+	async #removeWorktreeLocked(input: {
+		path: string;
+		deleteBranch: boolean;
+		expectedHead?: string;
+	}): Promise<void> {
 		const { path: worktreePath } = input;
 		// Session teardown can already have removed the directory, so a
 		// listing from the worktree path fails; walk up to the parent so
@@ -658,10 +704,11 @@ export class WorktreeManager {
 		const listing =
 			(await this.#client.worktrees({ cwd: worktreePath }).catch(() => null)) ??
 			(await this.#client.worktrees({ cwd: dirname(worktreePath) }).catch(() => null));
-		if (listing === null) return;
-
-		const entry = listing.find((item) => this.#paths.same(item.path, worktreePath));
-		const mainRoot = listing[0]?.path;
+		const entry = listing?.find((item) => this.#paths.same(item.path, worktreePath));
+		const mainRoot = listing?.[0]?.path;
+		if (input.expectedHead !== undefined && (!entry || entry.head !== input.expectedHead)) {
+			throw new KernelError("CONFLICT", "The worktree's original commit could not be verified.");
+		}
 		if (mainRoot === undefined) return;
 		if (!isManagedWorktreePath(this.#paths, worktreePath, mainRoot)) {
 			if (entry === undefined) return;
@@ -679,6 +726,27 @@ export class WorktreeManager {
 			? entry.branch.slice("refs/heads/".length)
 			: null;
 		const branch = branchFromListing ?? kiloBranchFromManagedDir(basename(worktreePath));
+		if (input.expectedHead !== undefined) {
+			if (!branchFromListing || !isManagedBranch(branchFromListing)) {
+				throw new KernelError("CONFLICT", "The worktree is no longer on its managed branch.");
+			}
+			const status = await this.#client.exec(
+				["status", "--porcelain", "--untracked-files=all", "--ignored"],
+				"verifyUnusedWorktree",
+				{ cwd: worktreePath },
+			);
+			if (status.stdout.trim())
+				throw new KernelError("CONFLICT", "The worktree has local changes or files.");
+			await this.#client.removeWorktree(worktreePath, { cwd: mainRoot });
+			if (input.deleteBranch) {
+				await this.#client.exec(
+					["update-ref", "-d", `refs/heads/${branchFromListing}`, input.expectedHead],
+					"deleteUnusedWorktreeBranch",
+					{ cwd: mainRoot },
+				);
+			}
+			return;
+		}
 
 		if (entry !== undefined) {
 			const tempTarget = join(

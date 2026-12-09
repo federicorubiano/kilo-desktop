@@ -11,6 +11,7 @@ import {
 } from "react";
 
 import { Button } from "@kilo-desktop/ui/components/button";
+import { toast } from "@kilo-desktop/ui/components/sonner";
 import { Spinner } from "@kilo-desktop/ui/components/spinner";
 import { cn } from "@kilo-desktop/ui/lib/utils";
 
@@ -40,7 +41,10 @@ import { useComposerInputWiring } from "./use-composer-input-wiring";
  * Shift+Tab cycles the agent, as origin's did. While the plan follow-up is
  * pending, sending refines the plan instead (Approve is on the plan card).
  */
-export const Composer: FC<{ isDraft: boolean }> = ({ isDraft }) => {
+export const Composer: FC<{
+	isDraft: boolean;
+	validateSend?: ((text: string, hasAttachments: boolean) => string | undefined) | undefined;
+}> = ({ isDraft, validateSend }) => {
 	const aui = useAui();
 	const isComposerEmpty = useAuiState((s) => s.composer.isEmpty);
 	const hasMessageQueue = useAuiState((s) => s.thread.capabilities.queue);
@@ -54,6 +58,14 @@ export const Composer: FC<{ isDraft: boolean }> = ({ isDraft }) => {
 	const { slash, sources, formatter, placeholder, icons, mentionContext } =
 		useComposerInputWiring();
 	const runTypedClientCommand = useRunTypedClientSlashCommand(slash.commands);
+	const blocksSend = () => {
+		if (!validateSend) return false;
+		const { text, attachments } = aui.composer.getState();
+		const issue = validateSend(text, attachments.length > 0);
+		if (!issue) return false;
+		toast.error(issue);
+		return true;
+	};
 
 	useEffect(() => {
 		if (!isDraft) return;
@@ -99,6 +111,10 @@ export const Composer: FC<{ isDraft: boolean }> = ({ isDraft }) => {
 				<ComposerPrimitive.Root
 					className="aui-composer-root relative flex w-full flex-col gap-2"
 					onSubmit={(event: FormEvent<HTMLFormElement>) => {
+						if (blocksSend()) {
+							event.preventDefault();
+							return;
+						}
 						if (!refining) return;
 						event.preventDefault();
 						if (!isComposerEmpty) plan.refine();
@@ -134,6 +150,7 @@ export const Composer: FC<{ isDraft: boolean }> = ({ isDraft }) => {
 							onKeyDown={handleInputKeyDown}
 							style={inputHeight.inputStyle}
 							onEnter={() => {
+								if (blocksSend()) return true;
 								if (runTypedClientCommand({ fromEnter: true })) return true;
 								// The follow-up keeps the thread running: sending refines instead of queueing.
 								if (!refining) return false;
@@ -141,14 +158,17 @@ export const Composer: FC<{ isDraft: boolean }> = ({ isDraft }) => {
 								return true;
 							}}
 						/>
-						<KiloSlashTrigger slash={slash} formatter={formatter} />
-						<MentionTriggers sources={sources} context={mentionContext} formatter={formatter} />
+						{!validateSend ? <KiloSlashTrigger slash={slash} formatter={formatter} /> : null}
+						{!validateSend ? (
+							<MentionTriggers sources={sources} context={mentionContext} formatter={formatter} />
+						) : null}
 						<ComposerActionBar
 							refining={refining}
 							refinePending={plan.submitting}
 							onRefine={() => plan.refine()}
 							onSendClick={(event) => {
-								if (runTypedClientCommand({ fromEnter: false })) event.preventDefault();
+								if (blocksSend() || runTypedClientCommand({ fromEnter: false }))
+									event.preventDefault();
 							}}
 						/>
 					</ComposerPrimitive.AttachmentDropzone>

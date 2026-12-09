@@ -23,6 +23,8 @@ export function mentionType(key: string): string {
 
 const DIRECTIVE = /:(m_\w{1,62})\[([^\]\n]{1,1024})\]\{name=([^}\n]{1,1024})\}/gu;
 
+export const hasMentionDirective = (text: string) => text.matchAll(DIRECTIVE).next().done === false;
+
 const cleanLabel = (label: string) => label.replace(/[\]\n]/gu, " ").trim() || "mention";
 
 /** A mention chip of the source with this key, as the composer's text holds it (a space after). */

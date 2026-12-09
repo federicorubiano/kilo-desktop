@@ -17,7 +17,9 @@ import {
 	discardPlacement,
 	followVcs,
 	isolationOptions,
+	pinComparisonBase,
 	placeWorkSession,
+	removeUnusedComparisonCopy,
 	removeWorkSessionCopy,
 	type Placement,
 } from "./isolation";
@@ -80,21 +82,33 @@ export function activateWorkSessions(sdk: PluginSdk, options: WorkSessionsOption
 					return workSession;
 				},
 				createGroup: async ({ workspaceId, baseBranch, count }) => {
-					const isolation = { kind: "new-copy" as const, ...(baseBranch ? { baseBranch } : {}) };
+					const comparison = await pinComparisonBase(ctx, workspaceId, baseBranch);
+					const isolation = { kind: "new-copy" as const };
 					// Asked for together: the `vcs` contribution serializes a repository's mutations itself.
 					const placed = await Promise.allSettled(
-						Array.from({ length: count }, () => placeWorkSession(ctx, workspaceId, isolation)),
+						Array.from({ length: count }, () =>
+							placeWorkSession(ctx, workspaceId, isolation, comparison),
+						),
 					);
 					const placements = placed.flatMap((result) =>
 						result.status === "fulfilled" && result.value ? [result.value] : [],
 					);
-					const discardAll = () =>
-						Promise.all(placements.map((placement) => discardPlacement(ctx, placement)));
+					const discardAll = async (failure: unknown) => {
+						const cleanup = await Promise.allSettled(
+							placements.map(
+								({ directory }) =>
+									directory && removeUnusedComparisonCopy(ctx, directory, comparison.base.commit),
+							),
+						);
+						const kept = cleanup.flatMap((result) =>
+							result.status === "rejected" ? [errorText(result.reason)] : [],
+						);
+						if (kept.length)
+							throw new KernelError("CONFLICT", [errorText(failure), ...kept].join(" "));
+						throw failure;
+					};
 					const failed = placed.find((result) => result.status === "rejected");
-					if (failed) {
-						await discardAll();
-						throw failed.reason;
-					}
+					if (failed) return discardAll(failed.reason);
 					const groupId = createGroupId();
 					const group = placements.map((placement) =>
 						newWorkSession({ workspaceId, placement, groupId }),
@@ -102,8 +116,9 @@ export function activateWorkSessions(sdk: PluginSdk, options: WorkSessionsOption
 					try {
 						registry.addAll(group);
 					} catch (error) {
-						await discardAll();
-						throw new KernelError("INTERNAL", `Could not save the sessions: ${errorText(error)}`);
+						return discardAll(
+							new KernelError("INTERNAL", `Could not save the sessions: ${errorText(error)}`),
+						);
 					}
 					return group;
 				},
@@ -113,7 +128,10 @@ export function activateWorkSessions(sdk: PluginSdk, options: WorkSessionsOption
 					if (!handle) {
 						throw new KernelError("UNAVAILABLE", "Chats are unavailable — Kilo is not running.");
 					}
-					const folders = workspaceFolders(workSession.workspaceId);
+					const folders =
+						workSession.baseCommit && workSession.directory
+							? [{ path: workSession.directory, isPrimary: true }]
+							: workspaceFolders(workSession.workspaceId);
 					const primary = folders.find((folder) => folder.isPrimary)?.path;
 					const directory = workSession.directory ?? primary;
 					const chat = await handle.methods.create({
@@ -129,6 +147,15 @@ export function activateWorkSessions(sdk: PluginSdk, options: WorkSessionsOption
 						...(title ? { title } : {}),
 					});
 					chats.apply(chat);
+					const current = registry.find(id);
+					if (
+						model &&
+						current?.groupId &&
+						current.chatIds[0] === chat.id &&
+						!current.comparisonModel
+					) {
+						registry.change(id, { comparisonModel: model });
+					}
 					return chat;
 				},
 				forkChat: async ({ id, chatId, messageId }) => {
@@ -169,10 +196,20 @@ export function activateWorkSessions(sdk: PluginSdk, options: WorkSessionsOption
 					}
 					return after;
 				},
-				remove: async ({ id, removeCopy, keepCopy }) => {
+				remove: async ({ id, removeCopy, keepCopy, onlyIfUnused }) => {
 					const workSession = registry.find(id);
 					if (!workSession) return { deleted: false };
 					const orphaned = isOrphanedCopySession(registry.list(), id);
+					if (onlyIfUnused) {
+						const { directory, baseCommit, copyCreated, groupId } = workSession;
+						if (!removeCopy || !orphaned || !directory || !baseCommit || !copyCreated || !groupId) {
+							throw new KernelError(
+								"CONFLICT",
+								"The comparison's worktree cannot be safely discarded.",
+							);
+						}
+						await removeUnusedComparisonCopy(ctx, directory, baseCommit);
+					}
 					chats.forget(workSession);
 					registry.remove(workSession);
 					const deletes = workSession.chatIds.map((chatId) =>
@@ -183,6 +220,7 @@ export function activateWorkSessions(sdk: PluginSdk, options: WorkSessionsOption
 						removeCopy: Boolean(removeCopy),
 						keepCopy: Boolean(keepCopy),
 					});
+					if (onlyIfUnused) return { deleted: true, copyRemoved: true };
 					if (!removeCopy || !orphaned || !workSession.directory) return { deleted: true };
 					try {
 						await removeWorkSessionCopy(ctx, workSession.directory);
@@ -221,6 +259,8 @@ export function activateWorkSessions(sdk: PluginSdk, options: WorkSessionsOption
 			updatedAt: timestamp,
 			...(placement ? { isolation: placement.isolation } : {}),
 			...(placement?.baseRef ? { baseRef: placement.baseRef } : {}),
+			...(placement?.baseCommit ? { baseCommit: placement.baseCommit } : {}),
+			...(placement?.baseWarning ? { baseWarning: placement.baseWarning } : {}),
 			...(placement?.created ? { copyCreated: true } : {}),
 			...(input.groupId ? { groupId: input.groupId } : {}),
 		};

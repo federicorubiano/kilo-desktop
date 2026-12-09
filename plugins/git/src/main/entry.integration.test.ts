@@ -639,6 +639,63 @@ describe("kilo.git vcs copies", () => {
 		).rejects.toMatchObject({ code: "NOT_FOUND" });
 	});
 
+	it("uses one pinned commit for four copies even after the source branch advances", async () => {
+		const repoDir = initRepo();
+		const { vcs, addWorkspaceFolder } = await boot();
+		addWorkspaceFolder(repoDir);
+		const initial = execGitOutput(repoDir, ["rev-parse", "HEAD"]);
+		const base = await vcs.resolveCopyBase({ directory: repoDir, baseBranch: "main" });
+		const first = await vcs.createCopy({ directory: repoDir, base });
+
+		commit(repoDir, "advance main during comparison startup");
+		fs.writeFileSync(path.join(repoDir, "local-only.txt"), "leave this alone");
+		const checkout = execGitOutput(repoDir, ["status", "--porcelain"]);
+		const copies = [
+			first,
+			...(await Promise.all(
+				Array.from({ length: 3 }, () => vcs.createCopy({ directory: repoDir, base })),
+			)),
+		];
+
+		expect(base).toEqual({ commit: initial, ref: "main" });
+		expect(new Set(copies.map((copy) => copy.directory)).size).toBe(4);
+		expect(new Set(copies.map((copy) => copy.branch)).size).toBe(4);
+		for (const copy of copies) {
+			expect(copy.baseRef).toBe("main");
+			expect(execGitOutput(copy.directory, ["rev-parse", "HEAD"])).toBe(initial);
+			expect(execGitOutput(copy.directory, ["status", "--porcelain"])).toBe("");
+		}
+		expect(execGitOutput(repoDir, ["rev-parse", "--abbrev-ref", "HEAD"])).toBe("main");
+		expect(execGitOutput(repoDir, ["rev-parse", "HEAD"])).not.toBe(initial);
+		expect(execGitOutput(repoDir, ["status", "--porcelain"])).toBe(checkout);
+	});
+
+	it("only discards rollback worktrees that are still clean and at their starting commit", async () => {
+		const repoDir = initRepo();
+		const { vcs, addWorkspaceFolder } = await boot();
+		addWorkspaceFolder(repoDir);
+		const base = await vcs.resolveCopyBase({ directory: repoDir });
+		const clean = await vcs.createCopy({ directory: repoDir, base });
+		const changed = await vcs.createCopy({ directory: repoDir, base });
+		const advanced = await vcs.createCopy({ directory: repoDir, base });
+		fs.writeFileSync(path.join(changed.directory, "local-work.txt"), "keep me");
+		commit(advanced.directory, "do not delete this commit");
+
+		await vcs.removeCopy({ directory: clean.directory, expectedHead: base.commit });
+		await expect(
+			vcs.removeCopy({ directory: changed.directory, expectedHead: base.commit }),
+		).rejects.toThrow("local changes");
+		await expect(
+			vcs.removeCopy({ directory: advanced.directory, expectedHead: base.commit }),
+		).rejects.toThrow("original commit");
+		expect(fs.existsSync(clean.directory)).toBe(false);
+		expect(localBranches(repoDir)).toEqual(
+			expect.arrayContaining([changed.branch, advanced.branch]),
+		);
+		expect(localBranches(repoDir)).not.toContain(clean.branch);
+		expect(fs.existsSync(path.join(changed.directory, "local-work.txt"))).toBe(true);
+	});
+
 	it("serves worktrees of a folder registered through another spelling of its path", async () => {
 		// A linked folder stands in for a Windows 8.3 short name or a macOS
 		// /var → /private/var alias: git reports the real path, the

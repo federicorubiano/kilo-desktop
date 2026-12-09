@@ -2,6 +2,7 @@ import { GitCompareArrowsIcon } from "lucide-react";
 import { createContext, useContext, useLayoutEffect, useState, type ReactNode } from "react";
 
 import { Checkbox } from "@kilo-desktop/ui/components/checkbox";
+import { Button } from "@kilo-desktop/ui/components/button";
 import { Input } from "@kilo-desktop/ui/components/input";
 import {
 	PopoverContent,
@@ -15,9 +16,13 @@ import type {
 	ComposerActionStateProps,
 	ComposerActionTrigger,
 } from "../../contracts";
+import { hasMentionDirective } from "../composer/mention-codec";
+import type { ComparisonRun } from "../runtime/chat-backend";
+import { useChatAgentSelection } from "../selection/ChatAgentSelectionContext";
 import { useChatModelSelection } from "../selection/ChatModelSelectionContext";
 import { modelRefToId, type KiloCatalogModel, type KiloModelRef } from "../selection/model-catalog";
 import { filterModelsBySearchQuery } from "../selection/model-search";
+import { normalizeEfforts } from "../selection/model-selection-utils";
 import {
 	comparableModels,
 	effectiveComparedModels,
@@ -35,10 +40,47 @@ interface CompareModels {
 	readonly compared: readonly KiloModelRef[];
 	/** The models that can be picked. */
 	readonly offered: readonly KiloCatalogModel[];
+	readonly selection: ComparisonSelection | null;
+	readonly effort: string | undefined;
 	toggle(model: KiloModelRef): void;
+	clear(): void;
 }
 
 const CompareModelsContext = createContext<CompareModels | null>(null);
+
+export interface ComparisonSelection {
+	readonly agent: string | undefined;
+	readonly primary: ComparisonRun | undefined;
+	readonly siblings: readonly ComparisonRun[];
+	readonly missing: boolean;
+}
+
+const effortFor = (model: KiloCatalogModel | undefined, effort: string | undefined) =>
+	normalizeEfforts(model?.efforts)?.find((option) => option.id === effort);
+
+export function comparisonPromptError(
+	selection: ComparisonSelection,
+	text: string,
+	hasAttachments: boolean,
+): string | undefined {
+	if (selection.missing)
+		return "A selected model is unavailable. Clear the selection and pick again.";
+	if (!selection.primary)
+		return "Select a specific primary model instead of Auto to compare models.";
+	if (
+		!text.trim() ||
+		hasAttachments ||
+		hasMentionDirective(text) ||
+		text.trimStart().startsWith("/")
+	) {
+		return "Use plain text for comparisons. Remove attachments, mentions and slash commands.";
+	}
+	return undefined;
+}
+
+export function useComparisonSelection() {
+	return useContext(CompareModelsContext)?.selection ?? null;
+}
 
 /**
  * The models a draft's first send is compared across, on the New Session
@@ -48,24 +90,51 @@ const CompareModelsContext = createContext<CompareModels | null>(null);
  */
 export function CompareModelsScope({
 	available,
-	onModels,
+	onSelection,
 	children,
 }: {
 	readonly available: boolean;
-	readonly onModels: (models: readonly KiloModelRef[]) => void;
+	readonly onSelection: (selection: ComparisonSelection | null) => void;
 	readonly children: ReactNode;
 }) {
-	const { catalog, model } = useChatModelSelection();
+	const { catalog, model, effort } = useChatModelSelection();
+	const { agent } = useChatAgentSelection();
 	const [picked, setPicked] = useState<readonly KiloModelRef[]>([]);
+	const offered = comparableModels(catalog, model);
 	const compared = available ? effectiveComparedModels(catalog, picked, model) : [];
+	const primaryModel = comparableModels(catalog, undefined).find(
+		(entry) => model && entry.id === modelRefToId(model),
+	);
+	const remaining = picked.filter((entry) => !model || modelRefToId(entry) !== modelRefToId(model));
+	const selection =
+		available && remaining.length > 0
+			? {
+					agent,
+					primary:
+						model && primaryModel
+							? { model, variant: effortFor(primaryModel, effort)?.id }
+							: undefined,
+					siblings: compared.map((model) => ({
+						model,
+						variant: effortFor(
+							offered.find((entry) => entry.id === modelRefToId(model)),
+							effort,
+						)?.id,
+					})),
+					missing: compared.length !== remaining.length,
+				}
+			: null;
 	// The starter stores the models in a ref read at send time, so reporting them re-renders nothing.
 	// react-doctor-disable-next-line react-doctor/no-prop-callback-in-effect
-	useLayoutEffect(() => onModels(compared), [onModels, compared]);
+	useLayoutEffect(() => onSelection(selection), [onSelection, selection]);
 	const value: CompareModels = {
 		available,
 		compared,
-		offered: comparableModels(catalog, model),
+		offered,
+		selection,
+		effort,
 		toggle: (next) => setPicked((current) => toggleComparedModel(current, next)),
+		clear: () => setPicked([]),
 	};
 	return <CompareModelsContext.Provider value={value}>{children}</CompareModelsContext.Provider>;
 }
@@ -73,7 +142,7 @@ export function CompareModelsScope({
 function CompareTrigger({ children }: ComposerActionStateProps<ComposerActionTrigger>) {
 	const compare = useContext(CompareModelsContext);
 	if (!compare) return children({ hidden: true });
-	const count = compare.compared.length;
+	const count = compare.selection?.siblings.length ?? 0;
 	return children({
 		icon: GitCompareArrowsIcon,
 		label: count > 0 ? `Compare ${count + 1} models` : "Compare models",
@@ -101,9 +170,22 @@ function CompareContent() {
 				<PopoverTitle>Compare models</PopoverTitle>
 				<PopoverDescription>
 					Your first message also goes to up to {MAX_COMPARED_MODELS} other models, each in its own
-					session and worktree.
+					session and worktree. A model uses its default effort if it does not support the selected
+					effort.
 				</PopoverDescription>
 			</PopoverHeader>
+			{compare.selection?.missing || (compare.selection && !compare.selection.primary) ? (
+				<p className="text-muted-foreground text-xs">
+					{compare.selection.missing
+						? "A selected model is unavailable."
+						: "Select a specific primary model instead of Auto."}
+				</p>
+			) : null}
+			{compare.selection ? (
+				<Button type="button" variant="ghost" size="sm" onClick={compare.clear}>
+					Clear comparison selection
+				</Button>
+			) : null}
 			<Input
 				type="search"
 				value={query}
@@ -126,6 +208,11 @@ function CompareContent() {
 									}
 								/>
 								<span className="min-w-0 flex-1 truncate">{model.name}</span>
+								{checked ? (
+									<span className="text-muted-foreground shrink-0 text-xs">
+										{effortFor(model, compare.effort)?.name ?? "Default effort"}
+									</span>
+								) : null}
 								{model.providerName ? (
 									<span className="text-muted-foreground shrink-0 text-xs">
 										{model.providerName}

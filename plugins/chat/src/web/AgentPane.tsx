@@ -44,6 +44,7 @@ import { ForkProvider, type ForkRequest, type ForkValue } from "./fork/fork-cont
 import type { CreatedChat } from "./runtime/chat-backend";
 import { ChatConnectionProvider } from "./runtime/chat-connection";
 import type { ChatServices } from "./runtime/chat-services";
+import type { UnsentMessage } from "./runtime/first-prompt-handover";
 import type { PromptPart } from "./runtime/prompt-options";
 import { chatSystemPrompt, sessionFolders, type PromptFolder } from "./runtime/system-prompt";
 import { useChatRuntime } from "./runtime/use-chat-runtime";
@@ -370,7 +371,7 @@ export interface ChatThreadProps {
 	readonly focus: ComposerFocus;
 	readonly paneId: string;
 	readonly composer: ComposerContext;
-	readonly createChat: () => Promise<CreatedChat>;
+	readonly createChat: (message?: UnsentMessage) => Promise<CreatedChat>;
 	readonly directoryOf: (chatId: string) => string | null;
 	readonly getSystem: (chatId: string) => Promise<string | undefined>;
 	readonly onChatId: (chatId: string | undefined) => void;

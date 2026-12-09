@@ -3,7 +3,7 @@ import { useEffect, useRef, type FC } from "react";
 
 import type { DomainObjectState } from "@kilo-desktop/kernel";
 import { useDomainObject, useDomainObjectState } from "@kilo-desktop/kernel/web";
-import { Chats } from "@kilo-desktop/plugin-core/contracts";
+import { Chats, type ChatSummary } from "@kilo-desktop/plugin-core/contracts";
 import {
 	Panes,
 	WorkSessions,
@@ -13,18 +13,25 @@ import {
 	type WorkSessionStarterProps,
 } from "@kilo-desktop/plugin-work-sessions/contracts";
 import { useLatestRef } from "@kilo-desktop/ui/hooks/use-latest-ref";
+import { toast } from "@kilo-desktop/ui/components/sonner";
 import { cn } from "@kilo-desktop/ui/lib/utils";
 
 import { AGENT_PANE_KIND, chatPaneObject, type ComposerContext } from "../../contracts";
 import { ChatThread, type AgentPaneServices } from "../AgentPane";
-import { CompareModelsScope } from "../compare/CompareModels";
+import {
+	CompareModelsScope,
+	comparisonPromptError,
+	useComparisonSelection,
+	type ComparisonSelection,
+} from "../compare/CompareModels";
 import { Composer } from "../composer/composer";
 import { ComposerActionSlotView } from "../composer/composer-actions";
 import { focusComposerIn } from "../composer-focus";
-import type { ComparedChat, CreatedChat } from "../runtime/chat-backend";
+import type { ComparisonRun, CreatedChat } from "../runtime/chat-backend";
 import { ChatConnectionProvider } from "../runtime/chat-connection";
+import type { UnsentMessage } from "../runtime/first-prompt-handover";
 import { chatSystemPrompt, sessionFolders } from "../runtime/system-prompt";
-import { toModelRef, type KiloModelRef } from "../selection/model-catalog";
+import { toModelRef } from "../selection/model-catalog";
 
 import "../thread/composer.css";
 
@@ -38,10 +45,12 @@ const CHAT_TYPOGRAPHY_CLASS =
  * something (kilo.work-sessions draws where the work session runs above the
  * starter).
  */
-function StarterComposer() {
+function StarterComposer({ starting }: { starting: boolean }) {
+	const comparison = useComparisonSelection();
 	return (
 		<div
 			data-qa-id="kilo-session-starter"
+			inert={comparison !== null && starting}
 			className={cn(
 				"aui-root @container chat-starter-flat flex w-full flex-col [--composer-bg:var(--composer-draft,var(--color-card))]",
 				CHAT_TYPOGRAPHY_CLASS,
@@ -52,7 +61,12 @@ function StarterComposer() {
 			}}
 		>
 			<div className="relative z-10">
-				<Composer isDraft />
+				<Composer
+					isDraft
+					validateSend={
+						comparison ? (text, files) => comparisonPromptError(comparison, text, files) : undefined
+					}
+				/>
 			</div>
 			<div
 				data-qa-id="kilo-composer-draft-footer"
@@ -95,10 +109,9 @@ function workspaceFolders(
  * With models picked to compare (`CompareModelsScope`), the first send starts
  * a group instead: one work session per model, each in its own copy with its
  * own chat and Agent pane. The thread sends the message to the first, the
- * composer's model; the others are queued it in main with their own model
- * (`CreatedChat.compared`). A compared work session whose chat can't be
- * created is discarded and the rest go on; the group ends with `finish`,
- * which opens the first.
+ * composer's model; the others are queued in main with their own model.
+ * All chats and their panes must be ready before sending. Once dispatch
+ * starts, the group is retained, even if a send fails.
  */
 export function createChatSessionStarter(services: AgentPaneServices): FC<WorkSessionStarterProps> {
 	return (props) => <ChatSessionStarter {...props} services={services} />;
@@ -108,6 +121,7 @@ function ChatSessionStarter({
 	workspaceId,
 	directory,
 	start,
+	starting,
 	canStartGroup,
 	startGroup,
 	focusRequest,
@@ -122,7 +136,7 @@ function ChatSessionStarter({
 	const latestStartGroup = useLatestRef(startGroup);
 	const started = useRef<StartedWorkSession | StartedWorkSessionGroup | null>(null);
 	const startedWorkSessionId = useRef<string | null>(null);
-	const compared = useRef<readonly KiloModelRef[]>([]);
+	const comparisonSelection = useRef<ComparisonSelection | null>(null);
 
 	useEffect(() => {
 		if (!focusRequest) return;
@@ -133,10 +147,13 @@ function ChatSessionStarter({
 	const folders = workspaceFolders(workspaces, workspaceId);
 
 	/** The work session's chat, in an Agent pane showing it. */
-	const createChatIn = async (workSessionId: string, model?: KiloModelRef) => {
+	const createChatIn = async (workSessionId: string, run?: ComparisonRun, agent?: string) => {
 		const chat = await workSessions!.methods.createChat({
 			id: workSessionId,
-			...(model ? { model: toModelRef(model) } : {}),
+			...(agent ? { agent } : {}),
+			...(run
+				? { model: { ...toModelRef(run.model), ...(run.variant ? { variant: run.variant } : {}) } }
+				: {}),
 		});
 		await panes?.methods.open({
 			workSessionId,
@@ -146,51 +163,75 @@ function ChatSessionStarter({
 		return chat;
 	};
 
-	const createComparedChats = async (models: readonly KiloModelRef[]): Promise<CreatedChat> => {
-		const group = await latestStartGroup.current(models.length + 1);
-		const [first, ...others] = group.workSessions;
-		if (!first) {
-			await group.finish().catch(() => undefined);
-			throw new Error("No session was created.");
+	const createComparedChats = async (
+		selection: ComparisonSelection,
+		message?: UnsentMessage,
+	): Promise<CreatedChat> => {
+		const issue = comparisonPromptError(
+			selection,
+			message?.text ?? "",
+			!!message?.attachments.length,
+		);
+		if (issue || !selection.primary) throw new Error(issue);
+		if (!panes) throw new Error("Comparison was not sent. Agent panes are unavailable.");
+		const { agent, primary, siblings } = selection;
+		const runs = [primary, ...siblings];
+		const group = await latestStartGroup.current(runs.length).catch((error: unknown) => {
+			throw new Error(`Comparison was not sent. ${errorText(error)}`, { cause: error });
+		});
+		const members = group.workSessions;
+		const directories = members.map((member) => member.directory);
+		if (
+			members.length !== runs.length ||
+			directories.some((path) => !path || path === directory) ||
+			new Set(directories).size !== members.length
+		) {
+			return failComparison(group, "Could not prepare a distinct worktree for each model.");
 		}
-		try {
-			const chat = await createChatIn(first.workSessionId);
-			const created = await Promise.all(
-				others.map(async (member, index): Promise<ComparedChat | null> => {
-					const model = models[index];
-					if (!model) return null;
-					try {
-						const comparedChat = await createChatIn(member.workSessionId, model);
-						return { id: comparedChat.id, workSessionId: member.workSessionId, model };
-					} catch (error) {
-						console.error("[kilo.chat] A compared session's chat couldn't start", error);
-						await group.discard(member.workSessionId).catch(() => undefined);
-						return null;
-					}
-				}),
-			);
-			started.current = group;
-			startedWorkSessionId.current = first.workSessionId;
-			return {
-				id: chat.id,
-				directory: chat.directory,
-				workSessionId: first.workSessionId,
-				compared: created.filter((entry) => entry !== null),
-			};
-		} catch (error) {
-			await Promise.all(
-				group.workSessions.map((member) =>
-					group.discard(member.workSessionId).catch(() => undefined),
-				),
-			);
-			await group.finish().catch(() => undefined);
-			throw error;
-		}
+		const prepared = await Promise.allSettled(
+			members.map(async (member, index) => {
+				const run = runs[index]!;
+				const chat = await createChatIn(member.workSessionId, run, agent);
+				if (chat.directory !== member.directory) throw new Error("Chat has the wrong worktree.");
+				const system = await getSystem(chat.id, chat);
+				return {
+					...run,
+					system,
+					id: chat.id,
+					directory: chat.directory,
+					workSessionId: member.workSessionId,
+				};
+			}),
+		);
+		const failures = prepared.flatMap((result, index) => {
+			if (result.status === "fulfilled") return [];
+			const { model } = runs[index]!;
+			return [`${model.providerID}/${model.modelID}: ${errorText(result.reason)}`];
+		});
+		const [first, ...others] = prepared.flatMap((result) =>
+			result.status === "fulfilled" ? [result.value] : [],
+		);
+		if (failures.length > 0 || !first) return failComparison(group, failures.join(" "));
+		started.current = group;
+		startedWorkSessionId.current = first.workSessionId;
+		return {
+			...first,
+			comparison: { primary: first, siblings: others, agent, onDetached: () => openStarted(false) },
+		};
 	};
 
-	const createChat = async (): Promise<CreatedChat> => {
+	const createChat = async (message?: UnsentMessage): Promise<CreatedChat> => {
 		if (!workSessions || !chats) throw new Error("Kilo chats aren't available.");
-		if (compared.current.length > 0) return createComparedChats(compared.current);
+		if (comparisonSelection.current) {
+			try {
+				return await createComparedChats(comparisonSelection.current, message);
+			} catch (error) {
+				if (!rootRef.current && message?.text && !services.focus.draft(null)) {
+					services.focus.setDraft(null, message.text);
+				}
+				throw error;
+			}
+		}
 		const workSession = await latestStart.current();
 		try {
 			const chat = await createChatIn(workSession.workSessionId);
@@ -204,25 +245,28 @@ function ChatSessionStarter({
 	};
 
 	/** Opens what was started once its first message is sent, or failed: its chat then shows why. */
-	const openStarted = () => {
+	const openStarted = (open?: boolean) => {
 		const current = started.current;
 		started.current = null;
 		if (!current) return;
-		void ("finish" in current ? current.finish() : current.open());
+		void (
+			"finish" in current ? current.finish({ open: open ?? !!rootRef.current }) : current.open()
+		).catch((error: unknown) => {
+			toast.error("Could not open the session", { description: errorText(error) });
+		});
 	};
 
 	const directoryOf = (id: string) => chats?.getState().chats[id]?.directory ?? null;
 
-	const getSystem = async (id: string) => {
-		const chat = chats?.getState().chats[id];
-		const config = await chats?.methods
-			.chatConfig({
-				chatId: id,
-				workSessionId: chat?.workSessionId ?? startedWorkSessionId.current ?? null,
-				workspaceId: chat?.workspaceId ?? workspaceId,
-				directory: chat?.directory ?? directory,
-			})
-			.catch(() => undefined);
+	const getSystem = async (id: string, preparedChat?: ChatSummary) => {
+		const chat = preparedChat ?? chats?.getState().chats[id];
+		const configRequest = chats?.methods.chatConfig({
+			chatId: id,
+			workSessionId: chat?.workSessionId ?? startedWorkSessionId.current ?? null,
+			workspaceId: chat?.workspaceId ?? workspaceId,
+			directory: chat?.directory ?? directory,
+		});
+		const config = await (preparedChat ? configRequest : configRequest?.catch(() => undefined));
 		const chatFolders = chat?.workspaceFolders.length ? chat.workspaceFolders : folders;
 		return chatSystemPrompt(
 			sessionFolders(chatFolders, chat?.directory ?? directory),
@@ -252,22 +296,49 @@ function ChatSessionStarter({
 						directoryOf={directoryOf}
 						getSystem={getSystem}
 						onChatId={() => undefined}
-						onPrompted={openStarted}
-						onPromptFailed={openStarted}
+						onPrompted={() => openStarted()}
+						onPromptFailed={() => {
+							if (started.current && "finish" in started.current) {
+								toast.error("Could not confirm the primary comparison prompt", {
+									description:
+										"Check the chat transcript before retrying. Other comparison runs may have started.",
+								});
+							}
+							openStarted();
+						}}
 						handOverFirstPrompt
 						focusRoot={() => focusComposerIn(rootRef.current)}
 					>
 						<CompareModelsScope
 							available={canStartGroup}
-							onModels={(models) => {
-								compared.current = models;
+							onSelection={(selection) => {
+								comparisonSelection.current = selection;
 							}}
 						>
-							<StarterComposer />
+							<StarterComposer starting={starting} />
 						</CompareModelsScope>
 					</ChatThread>
 				</ChatConnectionProvider>
 			</QueryClientProvider>
 		</div>
+	);
+}
+
+function errorText(error: unknown): string {
+	return error instanceof Error ? error.message : String(error);
+}
+
+async function failComparison(group: StartedWorkSessionGroup, reason: string): Promise<never> {
+	const cleanup = await Promise.allSettled(
+		group.workSessions.map((member) => group.discard(member.workSessionId)),
+	).then(async (discarded) => [
+		...discarded,
+		...(await Promise.allSettled([group.finish({ open: false })])),
+	]);
+	const detail = cleanup
+		.flatMap((result) => (result.status === "rejected" ? [errorText(result.reason)] : []))
+		.join(" ");
+	throw new Error(
+		`Comparison was not sent. ${reason}${detail ? ` Check the sidebar for sessions that could not be cleaned up. ${detail}` : ""}`,
 	);
 }

@@ -1,4 +1,4 @@
-import { MessageSquareIcon } from "lucide-react";
+import { GitCompareArrowsIcon, MessageSquareIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
 import { useDomainObject, dragSourceProps } from "@kilo-desktop/kernel/web";
@@ -38,11 +38,13 @@ export function BoardCard({
 	workspaces,
 	renderers: { Glyph, Status, Decorations, Menu },
 	onOpen,
+	inComparison,
 }: {
 	readonly session: WorkSession;
 	readonly workspaces: readonly Workspace[];
 	readonly renderers: WorkSessionRenderers;
 	readonly onOpen: (sessionId: string) => void;
+	readonly inComparison: boolean;
 }) {
 	const [renaming, setRenaming] = useState(false);
 	const triggerRef = useRef<HTMLButtonElement>(null);
@@ -52,6 +54,11 @@ export function BoardCard({
 	const workspace = workspaces.find((candidate) => candidate.id === session.workspaceId);
 	const workspaceColor = workspaceGlyphColor(workspace?.color);
 	const locationLabel = workspace?.name ?? null;
+	const model = session.comparisonModel;
+	const modelLabel = model
+		? `${model.aiProviderId}/${model.modelId}${model.variant ? ` · ${model.variant}` : ""}`
+		: null;
+	const label = `Open ${session.title}${modelLabel ? ` (${modelLabel})` : ""}${locationLabel ? ` in ${locationLabel}` : ""}`;
 
 	return (
 		<li
@@ -65,10 +72,8 @@ export function BoardCard({
 				<button
 					type="button"
 					data-qa-id="workspace-board-card-open"
-					aria-label={
-						locationLabel ? `Open ${session.title} in ${locationLabel}` : `Open ${session.title}`
-					}
-					title={locationLabel ? `${session.title}\n${locationLabel}` : session.title}
+					aria-label={label}
+					title={[session.title, modelLabel, locationLabel].filter(Boolean).join("\n")}
 					className="focus-visible:ring-ring/50 absolute inset-0 cursor-pointer rounded-[inherit] outline-none focus-visible:ring-3 focus-visible:ring-inset"
 					onClick={() => onOpen(session.id)}
 				/>
@@ -116,11 +121,27 @@ export function BoardCard({
 							</span>
 						)}
 					</CardTitle>
+					{modelLabel ? (
+						<span
+							data-qa-id="workspace-board-comparison-model"
+							className="text-muted-foreground truncate pl-5.5 text-xs"
+						>
+							{modelLabel}
+						</span>
+					) : null}
 					<CardDescription className="flex h-4 w-full min-w-0 items-center gap-2 text-xs">
 						<span className="flex min-w-0">
 							<Status workSession={session} />
 						</span>
 						<span className="ml-auto flex shrink-0 items-center gap-2 tabular-nums">
+							{session.groupId && !inComparison ? (
+								<GitCompareArrowsIcon
+									role="img"
+									aria-label="Comparison run"
+									data-qa-id="workspace-board-comparison-badge"
+									className="size-3.5 shrink-0"
+								/>
+							) : null}
 							<span className="pointer-events-auto flex items-center gap-1 empty:hidden">
 								<Decorations workSession={session} slot="row" interactive />
 							</span>

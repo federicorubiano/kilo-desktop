@@ -1753,12 +1753,14 @@ export class GitService {
 	 * `baseBranch` (else the default-branch chain, else the current HEAD).
 	 * Returns the worktree directory and the new branch name.
 	 */
-	async createWorktree(input: {
-		workingDirectory: string;
-		baseBranch?: string;
-		branch?: string;
-	}): Promise<GitWorktreeResult> {
+	async createWorktree(
+		input: Parameters<WorktreeManager["createWorktree"]>[0],
+	): Promise<GitWorktreeResult> {
 		return this.#worktrees.createWorktree(input);
+	}
+
+	resolveWorktreeBase(workingDirectory: string, baseBranch?: string) {
+		return this.#worktrees.resolveWorktreeBase(workingDirectory, baseBranch);
 	}
 
 	/**
@@ -1781,7 +1783,7 @@ export class GitService {
 	 * already gone or never registered resolves success; an unmanaged path
 	 * is refused loudly.
 	 */
-	async removeWorktree(input: { path: string; deleteBranch?: boolean }): Promise<void> {
+	async removeWorktree(input: Parameters<WorktreeManager["removeWorktree"]>[0]): Promise<void> {
 		return this.#worktrees.removeWorktree(input);
 	}
 

@@ -71,6 +71,13 @@ export interface VcsCreatedCopy {
 	readonly baseRef?: string | undefined;
 }
 
+/** A verified starting commit, independent of later changes to its branch. */
+export interface VcsCopyBase {
+	readonly commit: string;
+	readonly ref?: string;
+	readonly warning?: string;
+}
+
 /**
  * What kilo.work-sessions and other plugins need from version control, in
  * main: a folder's status and branches, and the isolated copies work
@@ -91,14 +98,20 @@ export interface VcsImplementation {
 	defaultBranch(directory: string): Promise<string | null>;
 	/** The repository's copies inside workspace folders, its own checkout first; null outside a repository. */
 	copies(directory: string): Promise<readonly VcsCopy[] | null>;
+	/** Resolve a comparison's base once before creating any copies. */
+	resolveCopyBase(input: {
+		readonly directory: string;
+		readonly baseBranch?: string;
+	}): Promise<VcsCopyBase>;
 	/**
 	 * A new managed copy of the repository at `directory`, on a new branch cut
-	 * from `baseBranch` (default: the default branch, else HEAD). `branch`
+	 * from `base` when pinned, otherwise `baseBranch` (default: the default branch, else HEAD). `branch`
 	 * names it (made unique); otherwise a generated name is used.
 	 */
 	createCopy(input: {
 		readonly directory: string;
 		readonly baseBranch?: string;
+		readonly base?: VcsCopyBase;
 		readonly branch?: string;
 	}): Promise<VcsCreatedCopy>;
 	/** Checks `copy` is still a copy of the repository at `directory` and reads its branch; rejects NOT_FOUND. */
@@ -110,7 +123,12 @@ export interface VcsImplementation {
 	 * Removes a managed copy; idempotent. Its branch is deleted too when the
 	 * contribution owns it, unless `deleteBranch` is false.
 	 */
-	removeCopy(input: { readonly directory: string; readonly deleteBranch?: boolean }): Promise<void>;
+	removeCopy(input: {
+		readonly directory: string;
+		readonly deleteBranch?: boolean;
+		/** For launch rollback, refuse to force-remove or delete a branch that moved. */
+		readonly expectedHead?: string;
+	}): Promise<void>;
 	/** Renames a managed copy's unpublished branch, best effort; null when declined. */
 	renameCopyBranch(input: {
 		readonly directory: string;

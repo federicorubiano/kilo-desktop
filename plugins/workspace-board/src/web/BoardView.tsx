@@ -1,3 +1,4 @@
+import { GitCompareArrowsIcon } from "lucide-react";
 import { Fragment, useRef, useState, type DragEvent, type ReactNode } from "react";
 
 import { useDomainObjectState, useDropTarget } from "@kilo-desktop/kernel/web";
@@ -174,6 +175,15 @@ function BoardColumn({
 }) {
 	const listRef = useRef<HTMLOListElement>(null);
 	const [dropIndex, setDropIndex] = useState<number | null>(null);
+	const cardGroups = new Map<string, WorkSession[]>();
+	for (const card of column.cards) {
+		const key = card.groupId ? `comparison:${card.groupId}` : `session:${card.id}`;
+		const siblings = cardGroups.get(key);
+		if (siblings) siblings.push(card);
+		else cardGroups.set(key, [card]);
+	}
+	const shownCards = [...cardGroups.values()].flat();
+	const positions = new Map(shownCards.map((card, position) => [card.id, position]));
 	/** The index among the column's cards at the pointer, the dragged card left out. */
 	const indexAt = (clientY: number, excluding?: string) => {
 		const cards = [...(listRef.current?.querySelectorAll<HTMLElement>("[data-board-card]") ?? [])];
@@ -194,7 +204,11 @@ function BoardColumn({
 		onDrop: (refs, event) => {
 			const sessionId = refs[0]!.id;
 			const shownIndex = indexAt(event.clientY, sessionId);
-			boardStore().place(sessionId, column.id, savedIndex(column, shownIndex, sessionId));
+			boardStore().place(
+				sessionId,
+				column.id,
+				savedIndex(column.id, shownCards, shownIndex, sessionId),
+			);
 			track(BOARD_TELEMETRY_EVENTS.placed, { source: "drag" });
 		},
 	});
@@ -226,16 +240,37 @@ function BoardColumn({
 			{/* The viewport is capped at the strip's height less the header (h-10) and borders. */}
 			<ScrollArea className="[&>[data-slot=scroll-area-viewport]]:max-h-[calc(100cqh-(--spacing(10))-2px)]">
 				<ol ref={listRef} className="flex flex-col gap-2 px-2 pt-1 pb-2">
-					{column.cards.map((card, cardIndex) => (
-						<CardSlot key={card.id} preview={dropIndex === cardIndex}>
-							<BoardCard
-								session={card}
-								workspaces={workspaces}
-								renderers={renderers}
-								onOpen={onOpen}
-							/>
-						</CardSlot>
-					))}
+					{[...cardGroups].map(([key, cards]) => {
+						const inComparison = cards.length > 1;
+						const slots = cards.map((card) => (
+							<CardSlot key={card.id} preview={dropIndex === positions.get(card.id)}>
+								<BoardCard
+									session={card}
+									workspaces={workspaces}
+									renderers={renderers}
+									onOpen={onOpen}
+									inComparison={inComparison}
+								/>
+							</CardSlot>
+						));
+						return inComparison ? (
+							<li
+								key={key}
+								data-qa-id="workspace-board-comparison-group"
+								className="border-border/75 bg-background/40 list-none rounded-xl border p-1.5"
+							>
+								<div className="text-muted-foreground flex items-center gap-1.5 px-1 pb-1.5 text-xs font-medium">
+									<GitCompareArrowsIcon aria-hidden className="size-3.5 shrink-0" />
+									<span>Comparison · {cards.length} runs</span>
+								</div>
+								<ol aria-label="Comparison runs" className="flex flex-col gap-2">
+									{slots}
+								</ol>
+							</li>
+						) : (
+							<Fragment key={key}>{slots}</Fragment>
+						);
+					})}
 					{dropIndex !== null && dropIndex >= column.cards.length ? <CardDropPreview /> : null}
 					{column.cards.length === 0 && dropIndex === null ? (
 						<li className="text-muted-foreground flex h-15 list-none items-center justify-center rounded-xl border border-dashed text-xs">
@@ -275,17 +310,29 @@ function CardDropPreview() {
 
 /**
  * The index among the column's saved cards for an index among those shown:
- * the focus may hide cards, so a drop lands after the shown card before it.
+ * Focus can hide cards, and a comparison may gather non-consecutive cards.
+ * Between groups, don't place past the next visible anchor in the saved order.
  */
-export function savedIndex(column: BoardColumnView, shownIndex: number, sessionId: string): number {
-	const shown = column.cards.filter((card) => card.id !== sessionId);
+function savedIndex(
+	columnId: string,
+	shownCards: readonly WorkSession[],
+	shownIndex: number,
+	sessionId: string,
+): number {
+	const shown = shownCards.filter((card) => card.id !== sessionId);
 	if (shownIndex === 0) return 0;
 	const before = shown[shownIndex - 1];
 	if (!before) return Number.MAX_SAFE_INTEGER;
 	const saved = boardStore()
 		.snapshot()
-		.columns.find((candidate) => candidate.id === column.id)
+		.columns.find((candidate) => candidate.id === columnId)
 		?.sessionIds.filter((id) => id !== sessionId);
 	const position = saved?.indexOf(before.id) ?? -1;
+	const after = shown[shownIndex];
+	const nextPosition = after ? (saved?.indexOf(after.id) ?? -1) : -1;
+	if (nextPosition >= 0 && nextPosition < position) {
+		const dragged = shownCards.find((card) => card.id === sessionId);
+		if (dragged?.groupId !== before.groupId) return nextPosition;
+	}
 	return position >= 0 ? position + 1 : Number.MAX_SAFE_INTEGER;
 }

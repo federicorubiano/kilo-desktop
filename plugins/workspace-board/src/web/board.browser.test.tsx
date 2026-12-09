@@ -175,6 +175,47 @@ describe("the workspace board", () => {
 		await vi.waitFor(() => expect(cards().done).toEqual([]));
 	});
 
+	it("opts comparison runs into an existing column and keeps their cards independently openable", async () => {
+		const groupId = "wgrp_compare";
+		const {
+			board,
+			cards,
+			window: sessionsWindow,
+		} = await renderBoard({
+			sessions: [
+				session("a", {
+					title: "First run",
+					groupId,
+					comparisonModel: { aiProviderId: "kilo", modelId: "one", variant: "high" },
+				}),
+				session("b", { title: "Second run", groupId }),
+				session("c", { title: "Already placed", groupId }),
+				session("d", { title: "Archived run", groupId, archived: true }),
+			],
+		});
+		await board().methods.place({ sessionId: "c", columnId: "backlog", index: 0 });
+		await toggle().click();
+		await expect.element(card("c").getByTestId("workspace-board-comparison-badge")).toBeVisible();
+		await expect.element(card("a")).not.toBeInTheDocument();
+
+		await openRowMenu("First run");
+		await page.getByTestId("session-menu-kilo.workspace-board/add-to-board").hover();
+		await page.getByRole("menuitemradio", { name: "Add remaining runs to Review" }).click();
+		await vi.waitFor(() =>
+			expect(cards()).toEqual({ backlog: ["c"], "in-progress": [], review: ["a", "b"], done: [] }),
+		);
+
+		const comparison = column("review").getByTestId("workspace-board-comparison-group");
+		await expect.element(comparison.getByText("Comparison · 2 runs")).toBeVisible();
+		await expect
+			.element(comparison.getByTestId("workspace-board-comparison-model"))
+			.toHaveTextContent("kilo/one · high");
+		await comparison.getByRole("button", { name: "Open Second run" }).click();
+		await vi.waitFor(() =>
+			expect(sessionsWindow().getState()).toMatchObject({ activeWorkSessionId: "b", view: null }),
+		);
+	});
+
 	it("groups the session list by its columns, showing only sessions on the board", async () => {
 		await renderBoard({
 			sessions: [session("a", { title: "Fix login" }), session("b", { title: "Not on the board" })],
@@ -282,6 +323,34 @@ describe("the workspace board", () => {
 
 		dragOnto(card("a").element(), card("c").element(), "bottom").drop();
 		await vi.waitFor(() => expect(cards()).toMatchObject({ backlog: ["b"], review: ["c", "a"] }));
+	});
+
+	it("uses visual drop order when a comparison groups non-consecutive cards", async () => {
+		const groupId = "wgrp_compare";
+		const {
+			board,
+			cards,
+			window: sessionsWindow,
+		} = await renderBoard({
+			sessions: [session("a", { groupId }), session("b", { groupId }), session("c"), session("d")],
+		});
+		for (const id of ["a", "c", "b"]) {
+			await board().methods.place({ sessionId: id, columnId: "backlog", index: 9 });
+		}
+		await board().methods.place({ sessionId: "d", columnId: "review", index: 0 });
+		await sessionsWindow().methods.showView({ view: "kilo.workspace-board/board" });
+
+		const shown = () =>
+			column("backlog")
+				.getByTestId(/^workspace-board-card-[a-d]$/)
+				.elements()
+				.map((element) => element.getAttribute("data-session-id"));
+		await expect.poll(shown).toEqual(["a", "b", "c"]);
+		dragOnto(card("d").element(), card("c").element(), "top").drop();
+		await vi.waitFor(() =>
+			expect(cards()).toMatchObject({ backlog: ["a", "d", "c", "b"], review: [] }),
+		);
+		await expect.poll(shown).toEqual(["a", "b", "d", "c"]);
 	});
 
 	it("scrolls its columns sideways inside a narrow window without widening the page", async () => {

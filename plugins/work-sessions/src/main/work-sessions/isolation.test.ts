@@ -1,7 +1,14 @@
 import { describe, expect, it, vi } from "vitest";
 
 import { isOrphanedCopySession } from "../../contracts";
-import { bootWorkSessions, chat, FakeCore, FakeVcs, storageWithWorkspaces } from "../test-boot";
+import {
+	APP_WORKSPACE,
+	bootWorkSessions,
+	chat,
+	FakeCore,
+	FakeVcs,
+	storageWithWorkspaces,
+} from "../test-boot";
 import { copyChatLinks } from "./isolation";
 
 const COPY = "/projects/app/.kilo/worktrees/brave-fox";
@@ -185,9 +192,14 @@ describe("creating a work session with isolation", () => {
 
 describe("creating a group of work sessions to compare", () => {
 	const WORKTREES = "/projects/app/.kilo/worktrees";
+	const comparisonStorage = () =>
+		storageWithWorkspaces([
+			{ ...APP_WORKSPACE, folders: APP_WORKSPACE.folders.filter((folder) => folder.isPrimary) },
+		]);
+	const bootComparison = () => boot({ storage: comparisonStorage() });
 
 	it("creates each work session in its own copy from the same base, sharing a group id", async () => {
-		const { workSessions, vcs, log } = await boot();
+		const { workSessions, vcs, log, byId } = await bootComparison();
 		vcs.copyNames = ["brave-fox", "calm-owl", "keen-elk"];
 
 		const group = await workSessions.methods.createGroup({
@@ -211,6 +223,7 @@ describe("creating a group of work sessions to compare", () => {
 				workspaceId: "w1",
 				isolation: "new-copy",
 				baseRef: "origin/develop",
+				baseCommit: "a".repeat(40),
 				copyCreated: true,
 			});
 		}
@@ -218,10 +231,21 @@ describe("creating a group of work sessions to compare", () => {
 		expect(groupIds.size).toBe(1);
 		expect([...groupIds][0]).toMatch(/^wgrp_.+/);
 		expect(workSessions.getState().workSessions).toEqual(group);
+		const model = { aiProviderId: "fake", modelId: "alpha" };
+		const comparedChat = await workSessions.methods.createChat({ id: group[0]!.id, model });
+		expect(comparedChat.workspaceFolders).toEqual([
+			{ path: `${WORKTREES}/brave-fox`, isPrimary: true },
+		]);
+		await workSessions.methods.createChat({
+			id: group[0]!.id,
+			model: { ...model, modelId: "other" },
+		});
+		expect(byId(group[0]!.id)?.comparisonModel).toEqual(model);
+		expect(byId(group[1]!.id)?.comparisonModel).toBeUndefined();
 	});
 
 	it("gives each group its own id, and a work session created alone none", async () => {
-		const { workSessions } = await boot();
+		const { workSessions } = await bootComparison();
 
 		const [first] = await workSessions.methods.createGroup({ workspaceId: "w1", count: 2 });
 		const [second] = await workSessions.methods.createGroup({ workspaceId: "w1", count: 2 });
@@ -235,7 +259,7 @@ describe("creating a group of work sessions to compare", () => {
 	});
 
 	it("creates none when one copy can't be made, removing the copies already made", async () => {
-		const { workSessions, vcs, log } = await boot();
+		const { workSessions, vcs, log } = await bootComparison();
 		vcs.copyNames = ["brave-fox", "calm-owl"];
 		vcs.failCreateAt = 3;
 
@@ -247,6 +271,8 @@ describe("creating a group of work sessions to compare", () => {
 		});
 
 		expect(log.slice(3).toSorted()).toEqual([
+			`dispose ${WORKTREES}/brave-fox`,
+			`dispose ${WORKTREES}/calm-owl`,
 			`remove ${WORKTREES}/brave-fox`,
 			`remove ${WORKTREES}/calm-owl`,
 		]);
@@ -254,7 +280,7 @@ describe("creating a group of work sessions to compare", () => {
 	});
 
 	it("removes every copy it created when the group can't be saved", async () => {
-		const failing = storageWithWorkspaces();
+		const failing = comparisonStorage();
 		const kv = failing.kv.bind(failing);
 		failing.kv = ((options) =>
 			options.namespace === "work-sessions"
@@ -273,14 +299,16 @@ describe("creating a group of work sessions to compare", () => {
 		).rejects.toMatchObject({ code: "INTERNAL", message: expect.stringContaining("disk full") });
 
 		expect(log.slice(2).toSorted()).toEqual([
+			`dispose ${WORKTREES}/brave-fox`,
+			`dispose ${WORKTREES}/calm-owl`,
 			`remove ${WORKTREES}/brave-fox`,
 			`remove ${WORKTREES}/calm-owl`,
 		]);
 	});
 
 	it("needs version control, a workspace and between two and four work sessions", async () => {
-		const { workSessions } = await boot();
-		const withoutVcs = await boot({ vcs: false });
+		const { workSessions } = await bootComparison();
+		const withoutVcs = await boot({ vcs: false, storage: comparisonStorage() });
 
 		await expect(
 			withoutVcs.workSessions.methods.createGroup({ workspaceId: "w1", count: 2 }),
@@ -295,6 +323,32 @@ describe("creating a group of work sessions to compare", () => {
 			workSessions.methods.createGroup({ workspaceId: "w1", count: 5 }),
 		).rejects.toMatchObject({ code: "VALIDATION" });
 		expect(workSessions.getState().workSessions).toEqual([]);
+	});
+
+	it("rejects a workspace whose other folders would be shared between the agents", async () => {
+		const { workSessions, log } = await boot();
+		await expect(
+			workSessions.methods.createGroup({ workspaceId: "w1", count: 2 }),
+		).rejects.toMatchObject({
+			code: "VALIDATION",
+			message: expect.stringContaining("single-folder"),
+		});
+		expect(log).toEqual([]);
+	});
+
+	it("keeps a failed launch member visible when its worktree cannot be removed", async () => {
+		const { workSessions, vcs, byId } = await bootComparison();
+		vcs.copyNames = ["brave-fox", "calm-owl"];
+		const [first, second] = await workSessions.methods.createGroup({ workspaceId: "w1", count: 2 });
+		vcs.failRemove = true;
+		await expect(
+			workSessions.methods.remove({ id: first!.id, removeCopy: true, onlyIfUnused: true }),
+		).rejects.toMatchObject({
+			code: "CONFLICT",
+			message: expect.stringContaining("worktree is locked"),
+		});
+		expect(byId(first!.id)).toEqual(first);
+		expect(byId(second!.id)).toEqual(second);
 	});
 });
 

@@ -63,6 +63,9 @@ export const workSessionSchema = z.object({
 	isolation: z.enum(WORK_SESSION_ISOLATION_KINDS).optional(),
 	/** The ref a created copy's branch was cut from. */
 	baseRef: z.string().optional(),
+	/** Immutable starting commit for a comparison; the source ref may move. */
+	baseCommit: z.string().optional(),
+	baseWarning: z.string().optional(),
 	/** True when kilo.work-sessions created the copy (not one picked from existing ones). */
 	copyCreated: z.boolean().optional(),
 	/**
@@ -70,6 +73,8 @@ export const workSessionSchema = z.object({
 	 * compare the same work done several ways. Absent for one created alone.
 	 */
 	groupId: z.string().optional(),
+	/** Model selected for this run at launch, even if the chat model changes later. */
+	comparisonModel: chatModelSchema.optional(),
 });
 export type WorkSession = z.output<typeof workSessionSchema>;
 
@@ -150,9 +155,9 @@ export const WorkSessions = defineDomainObject({
 		),
 		/**
 		 * Creates `count` work sessions to compare, each in its own new copy
-		 * cut from `baseBranch` (default: the default branch) and all sharing a
-		 * `groupId`. All or none: when one copy can't be made, the copies
-		 * already made are removed again and no work session is created.
+		 * cut from one pinned commit of `baseBranch` (default: the default branch)
+		 * in a single-folder workspace, all sharing a `groupId`. On failure, only
+		 * verified unused copies are removed and no work session is created.
 		 */
 		createGroup: method(
 			z.object({
@@ -206,11 +211,14 @@ export const WorkSessions = defineDomainObject({
 		 * that fails is reported in `copyError`, the work session staying deleted.
 		 * `keepCopy` signals that the user explicitly asked to leave the copy on
 		 * disk, so automatic copy cleanup skips this deletion.
+		 * `onlyIfUnused` is for comparison launch rollback: preserve the session
+		 * if the owned copy cannot be verified empty and removed first.
 		 */
 		remove: method(
 			workSessionIdInput.extend({
 				removeCopy: z.boolean().optional(),
 				keepCopy: z.boolean().optional(),
+				onlyIfUnused: z.boolean().optional(),
 			}),
 			z.object({
 				deleted: z.boolean(),

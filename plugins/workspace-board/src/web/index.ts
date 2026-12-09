@@ -4,6 +4,7 @@ import {
 	WorkSessionGrouping,
 	WorkSessionListAction,
 	WorkSessionMenu,
+	WorkSessions,
 	WorkSessionsView,
 	WorkSessionsWindow,
 } from "@kilo-desktop/plugin-work-sessions/contracts";
@@ -22,7 +23,7 @@ import { BoardToggle } from "./BoardToggle";
 import { BoardView } from "./BoardView";
 import { ClearBoardShellDialog } from "./ClearBoardDialog";
 import { createBoardGrouping } from "./session-grouping";
-import { BOARD_MENU_ITEMS } from "./session-menu";
+import { createBoardMenuItems } from "./session-menu";
 import { startTelemetry } from "./telemetry";
 import { clearDialog, resetUiState } from "./ui-state";
 
@@ -71,7 +72,10 @@ export const boardWebEntry = definePlugin({
 			preferredWidth: columnsWidth,
 		});
 		// The cards' session menu shows wherever the board does, popped out included.
-		for (const [id, item] of Object.entries(BOARD_MENU_ITEMS)) {
+		const menuItems = createBoardMenuItems(
+			() => sdk.domainObjects.get(WorkSessions)?.getState().workSessions ?? [],
+		);
+		for (const [id, item] of Object.entries(menuItems)) {
 			sdk.extensions.implement(WorkSessionMenu, id, item);
 		}
 		if (sdk.context.get("kernel/secondaryWindow")) {

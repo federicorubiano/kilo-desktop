@@ -202,18 +202,25 @@ describe("createFirstPromptHandover", () => {
 describe("a draft's chat created with others to compare", () => {
 	const COMPARED: CreatedChat = {
 		...CHAT,
-		compared: [
-			{
-				id: "ses_b",
-				workSessionId: "wses_b",
-				model: { providerID: "kilo", modelID: "model-b" },
-			},
-			{
-				id: "ses_c",
-				workSessionId: "wses_c",
-				model: { providerID: "local", modelID: "model-c" },
-			},
-		],
+		comparison: {
+			primary: { model: { providerID: "kilo", modelID: "model-a" }, variant: "high" },
+			agent: "code",
+			onDetached: () => undefined,
+			siblings: [
+				{
+					id: "ses_b",
+					workSessionId: "wses_b",
+					model: { providerID: "kilo", modelID: "model-b" },
+					variant: "high",
+				},
+				{
+					id: "ses_c",
+					workSessionId: "wses_c",
+					model: { providerID: "local", modelID: "model-c" },
+					variant: undefined,
+				},
+			],
+		},
 	};
 	const sentTo = (queue: ReturnType<typeof fakeQueue>) =>
 		queue.enqueue.mock.calls.map(([input]) => {
@@ -248,7 +255,7 @@ describe("a draft's chat created with others to compare", () => {
 					chatId: "ses_b",
 					text: "Fix it",
 					model: { aiProviderId: "kilo", modelId: "model-b" },
-					variant: undefined,
+					variant: "high",
 				},
 				{
 					chatId: "ses_c",
@@ -288,7 +295,7 @@ describe("a draft's chat created with others to compare", () => {
 		).toEqual(["ses_a", "ses_b", "ses_c"]);
 	});
 
-	it("keeps the text as a compared work session's draft when main can't take it", async () => {
+	it("reports an uncertain enqueue without making another copy of the prompt", async () => {
 		const queue = fakeQueue(async (input) => {
 			if ((input as { chatId: string }).chatId === "ses_c") throw new Error("queue closed");
 		});
@@ -297,7 +304,31 @@ describe("a draft's chat created with others to compare", () => {
 		await handover.createChat(async () => COMPARED);
 		handover.taken();
 
-		await vi.waitFor(() => expect(keepDraft).toHaveBeenCalledExactlyOnceWith("wses_c", "Fix it"));
-		expect(onError).toHaveBeenCalledOnce();
+		await vi.waitFor(() => expect(onError).toHaveBeenCalledOnce());
+		expect(keepDraft).not.toHaveBeenCalled();
+		expect(queue.enqueue).toHaveBeenCalledTimes(2);
+	});
+
+	it("clears a failed launch's snapshot before a different comparison is submitted", async () => {
+		const queue = fakeQueue();
+		const { handover } = setup(queue.handle, { text: "Original text", attachments: [] });
+		await expect(
+			handover.createChat(async () => {
+				throw new Error("setup failed");
+			}),
+		).rejects.toThrow("setup failed");
+		expect(queue.enqueue).not.toHaveBeenCalled();
+
+		handover.noteDraft({ text: "Replacement text", attachments: [] });
+		await handover.createChat(async () => COMPARED);
+		expect(handover.taken()).toBe("comparison");
+		expect(handover.taken()).toBe("ignore");
+		handover.detach();
+		await vi.waitFor(() =>
+			expect(sentTo(queue).map(({ text }) => text)).toEqual([
+				"Replacement text",
+				"Replacement text",
+			]),
+		);
 	});
 });

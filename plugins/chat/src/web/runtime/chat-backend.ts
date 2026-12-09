@@ -7,14 +7,24 @@ import { createDeferredKiloClient } from "./deferred-client";
 import { withPrefetchedHistory } from "./history-prefetch";
 import { withLiveParts } from "./live-parts";
 import { withPendingPrompts } from "./pending-prompts";
-import { withPromptOptions, type PromptModelRef, type PromptOptions } from "./prompt-options";
+import {
+	withPromptOptions,
+	type PromptModelRef,
+	type PromptOptions,
+	type PromptPart,
+} from "./prompt-options";
 import { withMcpWarmup } from "./with-mcp-warmup";
 
-/** A chat created beside the draft's to compare: it is sent the draft's first message too, with its own model. */
-export interface ComparedChat {
+/** The explicit model and compatible reasoning effort pinned for a comparison run. */
+export interface ComparisonRun {
+	readonly model: PromptModelRef;
+	readonly variant: string | undefined;
+	readonly system?: string;
+}
+
+interface ComparedChat extends ComparisonRun {
 	readonly id: string;
 	readonly workSessionId: string;
-	readonly model: PromptModelRef;
 }
 
 export interface CreatedChat {
@@ -22,8 +32,25 @@ export interface CreatedChat {
 	readonly directory: string | null;
 	/** The work session the chat was created in, when the creator knows it. */
 	readonly workSessionId?: string;
-	/** The chats created with it to compare, each in its own work session. */
-	readonly compared?: readonly ComparedChat[];
+	/** The launch selection and the other chats that send the draft's first prompt. */
+	readonly comparison?: {
+		readonly primary: ComparisonRun;
+		readonly siblings: readonly ComparedChat[];
+		readonly agent: string | undefined;
+		readonly onDetached: () => void;
+	};
+}
+
+/** Comparisons send plain text and share the launch agent across runs. */
+export function comparisonPromptOptions(run: ComparisonRun, agent: string | undefined) {
+	return {
+		getAgent: () => agent,
+		getModel: () => run.model,
+		getVariant: () => run.variant,
+		...(run.system ? { getSystem: () => run.system } : {}),
+		resolveParts: async (parts: readonly PromptPart[]) => parts,
+		getKnownCommandNames: () => [],
+	};
 }
 
 export interface ChatBackendOptions extends PromptOptions {
@@ -50,6 +77,7 @@ export function createChatBackend(options: ChatBackendOptions): OpenCodeRuntimeB
 	const { services } = options;
 	const directories = new Map<string, string>();
 	const sessionClients = new Map<string, KiloClient>();
+	const comparisons = new Map<string, NonNullable<CreatedChat["comparison"]>>();
 
 	const remember = (ref: OpenCodeSessionRef) => {
 		if (ref.directory) directories.set(ref.id, ref.directory);
@@ -76,11 +104,15 @@ export function createChatBackend(options: ChatBackendOptions): OpenCodeRuntimeB
 					services.connection(),
 					directoryOf(ref.id),
 				]);
+				const comparison = comparisons.get(ref.id);
+				const prompt = comparison
+					? { ...options, ...comparisonPromptOptions(comparison.primary, comparison.agent) }
+					: options;
 				return withLiveParts(
 					withPrefetchedHistory(
 						withPromptOptions(
 							withMcpWarmup(services.clients.directory(connection, directory)),
-							options,
+							prompt,
 						),
 						ref.id,
 						services.history,
@@ -101,6 +133,7 @@ export function createChatBackend(options: ChatBackendOptions): OpenCodeRuntimeB
 		initializeSession: async () => {
 			try {
 				const chat = await options.createChat();
+				if (chat.comparison) comparisons.set(chat.id, chat.comparison);
 				const ref = { id: chat.id, ...(chat.directory ? { directory: chat.directory } : {}) };
 				remember(ref);
 				return ref;

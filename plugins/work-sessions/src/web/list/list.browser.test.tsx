@@ -132,6 +132,49 @@ describe("session list", () => {
 		await expect.element(row("Old idea")).toBeVisible();
 	});
 
+	it("groups comparison runs within a shelf and keeps split runs independently actionable", async () => {
+		const groupId = "wgrp_compare";
+		const { window } = await renderWorkSessions({
+			workSessions: [
+				workSession("a", {
+					title: "First run",
+					groupId,
+					updatedAt: NOW,
+					comparisonModel: { aiProviderId: "kilo", modelId: "one", variant: "high" },
+				}),
+				workSession("other", { title: "Unrelated", updatedAt: NOW - 100 }),
+				workSession("b", { title: "Second run", groupId, updatedAt: NOW - 200 }),
+				workSession("c", { title: "Archived run", groupId, archived: true }),
+			],
+		});
+		const comparison = list().getByTestId("session-list-comparison-heading");
+		await expect.element(comparison).toHaveTextContent("Comparison · 2 runs");
+		expect(titles()).toEqual(["First run", "Second run", "Unrelated"]);
+		await expect
+			.element(row("First run").getByTestId("session-list-comparison-model"))
+			.toHaveTextContent("kilo/one · high");
+		await expect.element(row("Archived run")).not.toBeInTheDocument();
+
+		await row("Second run").getByTestId("session-list-item-trigger").click();
+		await vi.waitFor(() => expect(window().getState().activeWorkSessionId).toBe("b"));
+		await openRowMenu("Second run");
+		await page.getByTestId("session-menu-pin").click();
+		await expect.element(list().getByTestId("session-list-pinned-toggle")).toBeVisible();
+		await expect.element(comparison).not.toBeInTheDocument();
+		await expect
+			.element(row("First run").getByTestId("session-list-comparison-badge"))
+			.toBeVisible();
+		await expect
+			.element(row("Second run").getByTestId("session-list-comparison-badge"))
+			.toBeVisible();
+
+		await list().getByTestId("session-list-archived-toggle").click();
+		await expect
+			.element(row("Archived run").getByTestId("session-list-comparison-badge"))
+			.toBeVisible();
+		await expect.element(comparison).not.toBeInTheDocument();
+	});
+
 	it("opens a session: the row is current and the header names its workspace and title", async () => {
 		const { window } = await renderWorkSessions({
 			workSessions: [workSession("a", { title: "Fix login", workspaceId: "w-app" })],
@@ -642,9 +685,9 @@ describe("contributions", () => {
 		};
 		await renderWorkSessions({
 			workSessions: [
-				workSession("a", { title: "Open one" }),
-				workSession("b", { title: "Merged one" }),
-				workSession("c", { title: "No PR" }),
+				workSession("a", { title: "Open one", groupId: "wgrp_pr" }),
+				workSession("b", { title: "Merged one", groupId: "wgrp_pr" }),
+				workSession("c", { title: "No PR", groupId: "wgrp_pr" }),
 			],
 			guests: [facetPlugin],
 		});
@@ -655,17 +698,24 @@ describe("contributions", () => {
 			await userEvent.keyboard("{Escape}{Escape}");
 		};
 
+		const comparison = list().getByTestId("session-list-comparison-heading");
 		await choosePullRequest("Any PR");
 		await expect.element(row("Merged one")).toBeVisible();
 		await expect.element(row("No PR")).not.toBeInTheDocument();
+		await expect.element(comparison).toHaveTextContent("Comparison · 2 runs");
 
 		await choosePullRequest("Open PR");
 		await expect.element(row("Open one")).toBeVisible();
 		await expect.element(row("Merged one")).not.toBeInTheDocument();
+		await expect.element(comparison).not.toBeInTheDocument();
+		await expect
+			.element(row("Open one").getByTestId("session-list-comparison-badge"))
+			.toBeVisible();
 
 		current = { ...states, c: "open" };
 		for (const listener of listeners) listener();
 		await expect.element(row("No PR")).toBeVisible();
+		await expect.element(comparison).toHaveTextContent("Comparison · 2 runs");
 	});
 
 	it("groups by a plugin's categories, showing only the sessions in them", async () => {

@@ -7,6 +7,7 @@ import {
 	EllipsisIcon,
 	FolderIcon,
 	FolderOpenIcon,
+	GitCompareArrowsIcon,
 	MessageSquareIcon,
 	PencilIcon,
 	PinIcon,
@@ -255,10 +256,17 @@ type VirtualSessionListEntry =
 			spaceBefore: boolean;
 	  }
 	| {
+			kind: "comparison-heading";
+			key: string;
+			count: number;
+			spaceBefore: boolean;
+	  }
+	| {
 			kind: "row";
 			key: string;
 			row: SessionListSectionRow;
 			indented: boolean;
+			inComparison: boolean;
 			spaceBefore: boolean;
 	  }
 	| {
@@ -317,6 +325,7 @@ function emptySectionQaId(section: SessionListSection): string | null {
 function flattenSessionListSections(
 	sections: readonly SessionListSection[],
 	expanded: Readonly<Record<string, boolean>>,
+	sessionsById: ReadonlyMap<string, WorkSession>,
 	options: { spaceBeforeFirst: boolean; emptySectionLabel: string },
 ): VirtualSessionListEntry[] {
 	const entries: VirtualSessionListEntry[] = [];
@@ -351,15 +360,40 @@ function flattenSessionListSections(
 				spaceBefore: false,
 			});
 		}
+		const comparisons = new Map<string, SessionListSectionRow[]>();
 		for (const row of section.rows) {
+			const groupId = sessionsById.get(row.id)?.groupId;
+			if (!groupId) continue;
+			const siblings = comparisons.get(groupId);
+			if (siblings) siblings.push(row);
+			else comparisons.set(groupId, [row]);
+		}
+		const appendRow = (row: SessionListSectionRow, inComparison: boolean) => {
 			entries.push({
 				kind: "row",
 				key: `row:${row.id}`,
 				row,
 				indented: Boolean(section.label),
+				inComparison,
 				spaceBefore: firstEntry && options.spaceBeforeFirst,
 			});
 			firstEntry = false;
+		};
+		for (const row of section.rows) {
+			const groupId = sessionsById.get(row.id)?.groupId;
+			const siblings = groupId ? comparisons.get(groupId) : undefined;
+			if (!siblings || siblings.length < 2) {
+				appendRow(row, false);
+			} else if (siblings[0] === row) {
+				entries.push({
+					kind: "comparison-heading",
+					key: `comparison:${section.key}:${groupId}`,
+					count: siblings.length,
+					spaceBefore: firstEntry && options.spaceBeforeFirst,
+				});
+				firstEntry = false;
+				for (const sibling of siblings) appendRow(sibling, true);
+			}
 		}
 	}
 
@@ -433,6 +467,7 @@ function flattenSessionList(
 	shape: SessionListShape,
 	expanded: Readonly<Record<string, boolean>>,
 	view: SessionListView,
+	sessionsById: ReadonlyMap<string, WorkSession>,
 ): {
 	readonly entries: readonly VirtualSessionListEntry[];
 	readonly rowOrder: readonly string[];
@@ -441,11 +476,11 @@ function flattenSessionList(
 } {
 	const label = emptySectionLabel(view);
 	const entries = [
-		...flattenSessionListSections(shape.pinnedSections, expanded, {
+		...flattenSessionListSections(shape.pinnedSections, expanded, sessionsById, {
 			spaceBeforeFirst: false,
 			emptySectionLabel: label,
 		}),
-		...flattenSessionListSections(shape.groupedSections, expanded, {
+		...flattenSessionListSections(shape.groupedSections, expanded, sessionsById, {
 			spaceBeforeFirst: shape.pinnedSections.length > 0,
 			emptySectionLabel: label,
 		}),
@@ -475,8 +510,14 @@ function useSessionListRows(
 	shape: SessionListShape,
 	expanded: Readonly<Record<string, boolean>>,
 	view: SessionListView,
+	sessionsById: ReadonlyMap<string, WorkSession>,
 ) {
-	const { entries, rowOrder, visibleSessionIds } = flattenSessionList(shape, expanded, view);
+	const { entries, rowOrder, visibleSessionIds } = flattenSessionList(
+		shape,
+		expanded,
+		view,
+		sessionsById,
+	);
 	useEffect(() => visibleWorkSessions.set(visibleSessionIds), [visibleSessionIds]);
 	const shortcutHints = useShortcutHints("work-session", visibleSessionIds);
 	return { entries, rowOrder, shortcutHints };
@@ -563,11 +604,12 @@ function SessionListContent() {
 	}, [listScope]);
 
 	const { sections, collapsibleKeys } = shape;
+	const sessionsById = new Map(sessions.map((session) => [session.id, session]));
 	const {
 		entries: virtualEntries,
 		rowOrder,
 		shortcutHints,
-	} = useSessionListRows(shape, expanded, resolvedView);
+	} = useSessionListRows(shape, expanded, resolvedView, sessionsById);
 	const allCollapsed =
 		collapsibleKeys.length > 0 && collapsibleKeys.every((key) => expanded[key] === false);
 	const emptyLabel = sessionListEmptyLabel(resolvedView, workspaces, contributedGrouping);
@@ -575,8 +617,6 @@ function SessionListContent() {
 		workspaceSource.setActiveWorkspaceId(workspaceId);
 		void navigatorHandle?.methods.closeWorkSession(undefined);
 	};
-
-	const sessionsById = new Map(sessions.map((session) => [session.id, session]));
 
 	// Rows that leave the list (deleted, filtered, collapsed) drop out of the selection.
 	const selectedIds = selectedRowIds(rowOrder, selection);
@@ -745,10 +785,19 @@ function SessionListContent() {
 									/>
 								) : entry.kind === "empty-section" ? (
 									<EmptySectionRow qaId={entry.qaId} label={entry.label} />
+								) : entry.kind === "comparison-heading" ? (
+									<div
+										data-qa-id="session-list-comparison-heading"
+										className="text-muted-foreground flex h-7 items-center gap-1.5 px-2.5 text-xs font-medium"
+									>
+										<GitCompareArrowsIcon aria-hidden className="size-3.5 shrink-0" />
+										<span>Comparison · {entry.count} runs</span>
+									</div>
 								) : (
 									<SessionRowSlot
 										session={sessionsById.get(entry.row.id)}
 										indented={entry.indented}
+										inComparison={entry.inComparison}
 									/>
 								)
 							}
@@ -1367,15 +1416,25 @@ function SessionListViewport({
 function SessionRowSlot({
 	session,
 	indented,
+	inComparison,
 }: {
 	session: WorkSession | undefined;
 	indented: boolean;
+	inComparison: boolean;
 }) {
 	if (!session) return null;
-	return <SessionRow session={session} indented={indented} />;
+	return <SessionRow session={session} indented={indented} inComparison={inComparison} />;
 }
 
-function SessionRow({ session, indented }: { session: WorkSession; indented: boolean }) {
+function SessionRow({
+	session,
+	indented,
+	inComparison,
+}: {
+	session: WorkSession;
+	indented: boolean;
+	inComparison: boolean;
+}) {
 	const {
 		show,
 		activeWorkSessionId,
@@ -1410,6 +1469,10 @@ function SessionRow({ session, indented }: { session: WorkSession; indented: boo
 	const workspace = workspaces.find((candidate) => candidate.id === session.workspaceId);
 	const workspaceColor = workspaceGlyphColor(workspace?.color);
 	const showWorkspace = show.includes("workspace") && locationLabel !== null;
+	const model = session.comparisonModel;
+	const modelLabel = model
+		? `${model.aiProviderId}/${model.modelId}${model.variant ? ` · ${model.variant}` : ""}`
+		: null;
 
 	const decorations = useExtensions(WorkSessionDecoration).filter(
 		(decoration) => decoration.metadata.slot === "row",
@@ -1472,6 +1535,14 @@ function SessionRow({ session, indented }: { session: WorkSession; indented: boo
 			>
 				{session.title}
 			</span>
+			{session.groupId && !inComparison ? (
+				<GitCompareArrowsIcon
+					role="img"
+					aria-label="Comparison run"
+					data-qa-id="session-list-comparison-badge"
+					className="text-muted-foreground size-3.5 shrink-0"
+				/>
+			) : null}
 			<span
 				className={cn(
 					"text-muted-foreground ml-auto flex h-6 min-w-8 shrink-0 items-center justify-end gap-1 text-xs leading-4 tabular-nums",
@@ -1530,7 +1601,8 @@ function SessionRow({ session, indented }: { session: WorkSession; indented: boo
 				onPointerEnter={isActive ? undefined : () => intendToOpen(session.id)}
 				onPointerLeave={cancelIntentToOpen}
 				className={cn(
-					"group/sidebar-row @container/session-row relative mx-px min-w-0 cursor-pointer rounded-md text-left outline-none select-none",
+					"group/sidebar-row @container/session-row relative mr-px min-w-0 cursor-pointer rounded-md text-left outline-none select-none",
+					inComparison ? "border-border ml-3 border-l" : "ml-px",
 					isSelected
 						? sidebarSurfaceMultiSelectedClassName
 						: isActive
@@ -1575,6 +1647,15 @@ function SessionRow({ session, indented }: { session: WorkSession; indented: boo
 							>
 								<span className="flex min-w-0 -translate-y-px flex-col">
 									{titleRow}
+									{modelLabel ? (
+										<span
+											data-qa-id="session-list-comparison-model"
+											title={modelLabel}
+											className="text-muted-foreground ml-6 truncate text-xs leading-4"
+										>
+											{modelLabel}
+										</span>
+									) : null}
 									{infoLine}
 								</span>
 								{isSelected ? <span className="sr-only">, selected</span> : null}

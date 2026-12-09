@@ -335,8 +335,9 @@ export async function renderAgentPane(options: ChatHostOptions = {}) {
 					discarded.add(id);
 					await domain.methods.remove({ id, removeCopy: true });
 				},
-				finish: async () => {
+				finish: async (options) => {
 					setStarting(false);
+					if (options?.open === false) return;
 					const first = group.find((created) => !discarded.has(created.id));
 					if (first) starterCalls.open(first.id);
 				},

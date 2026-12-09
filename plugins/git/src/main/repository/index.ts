@@ -122,18 +122,22 @@ function vcsOf(
 		branches: (directory) => service.branches(directory),
 		defaultBranch: (directory) => service.defaultBranch(directory),
 		copies: (directory) => service.worktrees(directory),
-		createCopy: ({ directory, baseBranch, branch }) =>
+		resolveCopyBase: ({ directory, baseBranch }) =>
+			service.resolveWorktreeBase(directory, baseBranch),
+		createCopy: ({ directory, baseBranch, base, branch }) =>
 			service.createWorktree({
 				workingDirectory: directory,
 				...(baseBranch === undefined ? {} : { baseBranch }),
+				...(base === undefined ? {} : { base }),
 				...(branch === undefined ? {} : { branch }),
 			}),
 		resolveCopy: ({ directory, copy }) =>
 			service.resolveWorktree({ workingDirectory: directory, directory: copy }),
-		removeCopy: ({ directory, deleteBranch }) =>
+		removeCopy: ({ directory, deleteBranch, expectedHead }) =>
 			service.removeWorktree({
 				path: directory,
 				...(deleteBranch === undefined ? {} : { deleteBranch }),
+				...(expectedHead === undefined ? {} : { expectedHead }),
 			}),
 		renameCopyBranch: async ({ directory, currentBranch, requestedBranch }) => {
 			const renamed = await service.renameWorktreeBranch({

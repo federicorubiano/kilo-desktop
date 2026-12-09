@@ -5,12 +5,24 @@ import {
 	type KiloModelCatalog,
 	type KiloModelRef,
 } from "../selection/model-catalog";
+import { KILO_PROVIDER_ID } from "../selection/provider-ids";
 
 /** Models compared beside the composer's own: a group holds four work sessions. */
 export const MAX_COMPARED_MODELS = 3;
 
 const same = (left: KiloModelRef, right: KiloModelRef) =>
 	left.providerID === right.providerID && left.modelID === right.modelID;
+
+export function isConcreteModel(model: KiloCatalogModel): boolean {
+	return !(
+		model.providerID === KILO_PROVIDER_ID &&
+		(model.modelID.startsWith("kilo-auto/") ||
+			model.modelID === "auto" ||
+			model.modelID === "auto-small" ||
+			model.name.startsWith("Auto ") ||
+			model.name === "Organization Auto")
+	);
+}
 
 /** Picks the model, or drops it when it was picked; a pick past the limit is ignored. */
 export function toggleComparedModel(
@@ -31,7 +43,11 @@ export function comparableModels(
 	if (!catalog) return [];
 	const currentId = current ? modelRefToId(current) : undefined;
 	return catalog.models.filter(
-		(model) => !model.disabled && model.id !== currentId && isSelectableModel(catalog, model),
+		(model) =>
+			!model.disabled &&
+			model.id !== currentId &&
+			isConcreteModel(model) &&
+			isSelectableModel(catalog, model),
 	);
 }
 

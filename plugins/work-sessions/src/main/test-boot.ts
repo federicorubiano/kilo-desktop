@@ -225,8 +225,14 @@ export class FakeVcs {
 		branches: async () => this.branchesResult,
 		defaultBranch: async () => "main",
 		copies: async () => (this.branchesResult ? this.copyList : null),
-		createCopy: async ({ directory, baseBranch }) => {
-			this.log.push(`create ${directory} from ${baseBranch ?? "default"}`);
+		resolveCopyBase: async ({ baseBranch }) => ({
+			commit: "a".repeat(40),
+			ref: `origin/${baseBranch ?? "main"}`,
+		}),
+		createCopy: async ({ directory, baseBranch, base }) => {
+			this.log.push(
+				`create ${directory} from ${base?.ref?.replace(/^origin\//, "") ?? baseBranch ?? "default"}`,
+			);
 			this.#creates += 1;
 			if (this.failCreate || this.failCreateAt === this.#creates) {
 				throw new KernelError("CONFLICT", "worktree add failed");
@@ -235,7 +241,7 @@ export class FakeVcs {
 			return {
 				directory: `${directory}/.kilo/worktrees/${name}`,
 				branch: `kilo/${name}`,
-				baseRef: `origin/${baseBranch ?? "main"}`,
+				baseRef: base?.ref ?? `origin/${baseBranch ?? "main"}`,
 			};
 		},
 		resolveCopy: async ({ directory, copy }) => {

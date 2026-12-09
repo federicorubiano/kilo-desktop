@@ -73,8 +73,8 @@ export interface StartedWorkSessionGroup {
 	readonly workSessions: readonly StartedGroupMember[];
 	/** Deletes one member again (and its copy) when the starter couldn't use it; the start goes on. */
 	discard(workSessionId: string): Promise<void>;
-	/** Ends the start: opens the first member that wasn't discarded, when there is one. */
-	finish(): Promise<void>;
+	/** Ends the start and opens the first remaining member unless `open` is false. */
+	finish(options?: { readonly open?: boolean }): Promise<void>;
 }
 
 /** What the work session starter is given on the New Session page. */

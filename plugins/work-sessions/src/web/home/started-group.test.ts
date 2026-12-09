@@ -69,6 +69,13 @@ describe("a started group of work sessions", () => {
 		expect(log).toEqual(["open wses_1", "release"]);
 	});
 
+	it("releases the launcher without changing the current session when asked", async () => {
+		const { group, log } = start();
+		await group.finish({ open: false });
+		await group.finish();
+		expect(log).toEqual(["release"]);
+	});
+
 	it("opens the first member left after one was discarded", async () => {
 		const { group, log } = start();
 
